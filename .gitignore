@@ -1,0 +1,11 @@
+.browser_profiles/
+.browser_ai_credentials.json
+credentials.json
+*.credentials.json
+.smoke-profiles/
+debug/
+.playwright-mcp/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/

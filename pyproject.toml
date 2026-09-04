@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "browser-ai-client"
+version = "0.10.0"
+description = "Async Playwright clients for free web AI chats"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["playwright>=1.45"]
+
+[project.scripts]
+browser-ai-login = "browser_ai_client.onboarding:main"
+
+[project.optional-dependencies]
+test = ["pytest>=7.4"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
