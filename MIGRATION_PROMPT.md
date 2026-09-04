@@ -19,4 +19,5 @@ Requirements:
 10. Credentials configuration must be opt-in, local and ignored by Git. Support environment-variable references; never log credential values or write them back to a file.
 11. Provide a transferable interactive onboarding command that creates separate persistent profiles, guides a user through browser login one provider at a time, and never asks for or prints passwords/MFA codes.
 12. Keep arbitrary local-file attachments supported. Typed audio/image/document helpers must select provider file inputs using current UI capabilities and raise `UploadError` instead of silently sending a prompt without a rejected attachment.
+13. Keep browser lifetime and conversation reuse independently configurable. The default client must retain its browser after `ask()` and restore a same-provider conversation URL from its private persistent profile; explicit `stop()` remains a shutdown operation.
 ```

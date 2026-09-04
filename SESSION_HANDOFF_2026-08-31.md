@@ -198,6 +198,11 @@ browser-ai-login --help
 Последняя проверка: `19 tests passed`; CLI, smoke import и editable install
 успешны. Версия в `pyproject.toml`: `0.10.0`.
 
+После этого добавлены `keep_browser_open` и `reuse_chat` (оба `True` по
+умолчанию), `current_chat_url` и `reset_chat()`. Последняя проверка после этих
+изменений: `22 tests passed`, compile, smoke import и editable install успешны.
+Версия: `0.11.0`.
+
 ## Безопасный перенос на другой компьютер
 
 1. Перенести исходный код и этот `SESSION_HANDOFF_2026-08-31.md`.

@@ -50,6 +50,8 @@ class FailoverChatClient:
         debug_hook=None,
         logger: Optional[logging.Logger] = None,
         credentials_file: Optional[str | Path] = None,
+        keep_browser_open: bool = True,
+        reuse_chat: bool = True,
         failover_exceptions: tuple[type[Exception], ...] = (ResponseTimeoutError,),
     ) -> None:
         if not providers:
@@ -80,6 +82,8 @@ class FailoverChatClient:
                     debug_hook=debug_hook,
                     logger=self.logger.getChild(key),
                     credentials_file=credentials_file,
+                    keep_browser_open=keep_browser_open,
+                    reuse_chat=reuse_chat,
                 )
             elif isinstance(provider, BrowserChatClient):
                 client = provider
@@ -191,6 +195,13 @@ class FailoverChatClient:
 
     async def attachment_capabilities(self) -> AttachmentCapabilities:
         return await self.client.attachment_capabilities()
+
+    @property
+    def current_chat_url(self) -> str | None:
+        return self.client.current_chat_url
+
+    async def reset_chat(self) -> None:
+        await self.client.reset_chat()
 
     async def send_message(self, prompt: str) -> bool:
         return await self.client.send_message(prompt)

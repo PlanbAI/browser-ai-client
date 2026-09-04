@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import json
 import logging
 from pathlib import Path
 import re
@@ -77,6 +78,8 @@ class BrowserChatClient:
         debug_hook: Optional[Callable[[str, Path | None], Awaitable[None] | None]] = None,
         logger: Optional[logging.Logger] = None,
         credentials_file: Optional[str | Path] = None,
+        keep_browser_open: bool = True,
+        reuse_chat: bool = True,
     ) -> None:
         if timeout <= 0 or navigation_timeout <= 0:
             raise ValueError("timeout and navigation_timeout must be positive")
@@ -88,6 +91,9 @@ class BrowserChatClient:
         self.debug_hook = debug_hook
         self.logger = logger or logging.getLogger(f"{__name__}.{name.lower()}")
         self.credentials = CredentialsStore(credentials_file) if credentials_file else None
+        self.keep_browser_open = keep_browser_open
+        self.reuse_chat = reuse_chat
+        self._chat_state_file = self.profile_dir / ".browser_ai_chat.json"
         self.playwright = self.context = self.page = None
         self.ready = False
         self._google_login_started = False
@@ -112,7 +118,8 @@ class BrowserChatClient:
                 args=["--disable-blink-features=AutomationControlled", "--no-sandbox"],
             )
             self.page = self.context.pages[0] if self.context.pages else await self.context.new_page()
-            await self.page.goto(self.url, wait_until="domcontentloaded", timeout=int(self.navigation_timeout * 1000))
+            target_url = self._load_reusable_chat_url() or self.url
+            await self.page.goto(target_url, wait_until="domcontentloaded", timeout=int(self.navigation_timeout * 1000))
             await self.page.wait_for_timeout(750)
             self.ready = not self.is_login_page()
             self.logger.info("Started %s browser context (authenticated=%s)", self.name, self.ready)
@@ -316,12 +323,38 @@ class BrowserChatClient:
         """Upload optional files, send ``prompt`` and return a new assistant reply."""
         if not prompt or not prompt.strip():
             raise ValueError("prompt must not be empty")
-        await self.ensure_ready()
-        baseline_count, baseline_text = await self._response_count(), await self._last_response()
-        if files:
-            await self.upload_files(files)
-        await self.send_message(prompt)
-        return await self.wait_for_response(timeout, baseline_count, baseline_text)
+        try:
+            await self.ensure_ready()
+            baseline_count, baseline_text = await self._response_count(), await self._last_response()
+            if files:
+                await self.upload_files(files)
+            await self.send_message(prompt)
+            answer = await self.wait_for_response(timeout, baseline_count, baseline_text)
+            self._remember_chat_url()
+            return answer
+        finally:
+            # `stop()` is always an explicit hard shutdown.  This setting only
+            # controls automatic cleanup after a high-level ask() call.
+            if not self.keep_browser_open:
+                await self.stop()
+
+    @property
+    def current_chat_url(self) -> str | None:
+        """Return the current provider conversation URL, if it is reusable."""
+        if self.page and self._is_provider_url(self.page.url):
+            return self.page.url
+        return self._load_reusable_chat_url()
+
+    async def reset_chat(self) -> None:
+        """Forget the saved conversation and open a fresh provider chat."""
+        try:
+            self._chat_state_file.unlink(missing_ok=True)
+        except OSError as exc:
+            self.logger.warning("Could not remove %s chat state: %s", self.name, exc)
+        if self.page:
+            await self.page.goto(self.url, wait_until="domcontentloaded", timeout=int(self.navigation_timeout * 1000))
+            self.ready = not self.is_login_page()
+        self.logger.info("Reset %s chat", self.name)
 
     async def upload_files(self, paths: list[str]) -> bool:
         """Upload arbitrary local files, preserving the original public API."""
@@ -519,6 +552,34 @@ class BrowserChatClient:
     def _is_google_auth_url(url: str) -> bool:
         host = urlparse(url).netloc.casefold()
         return host == "accounts.google.com" or host.endswith(".accounts.google.com")
+
+    def _load_reusable_chat_url(self) -> str | None:
+        if not self.reuse_chat:
+            return None
+        try:
+            data = json.loads(self._chat_state_file.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+        except (OSError, json.JSONDecodeError) as exc:
+            self.logger.warning("Could not read %s chat state: %s", self.name, exc)
+            return None
+        url = data.get("chat_url") if isinstance(data, dict) else None
+        return url if isinstance(url, str) and self._is_provider_url(url) else None
+
+    def _remember_chat_url(self) -> None:
+        if not self.reuse_chat or not self.page or not self._is_provider_url(self.page.url):
+            return
+        try:
+            self._chat_state_file.write_text(
+                json.dumps({"chat_url": self.page.url}, ensure_ascii=False), encoding="utf-8"
+            )
+        except OSError as exc:
+            self.logger.warning("Could not save %s chat state: %s", self.name, exc)
+
+    def _is_provider_url(self, url: str) -> bool:
+        provider_host = urlparse(self.url).netloc.casefold().removeprefix("www.")
+        host = urlparse(url).netloc.casefold().removeprefix("www.")
+        return host == provider_host or host.endswith(f".{provider_host}")
 
     async def _open_upload_control(self, attachments: Sequence[Attachment] | None = None):
         """Open a provider's attachment menu and return its file input, if any."""

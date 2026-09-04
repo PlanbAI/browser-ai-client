@@ -261,6 +261,40 @@ except BrowserAIError as error:
 
 `timeout` задаёт стандартное ожидание ответа в секундах, `navigation_timeout` — загрузку страницы. Передайте `debug_dir`, чтобы при библиотечных ошибках сохранялся screenshot, и/или `debug_hook(label, screenshot_path)` для своей телеметрии. Логи стандартные Python logging: например, `logging.basicConfig(level=logging.INFO)`.
 
+## Жизненный цикл браузера и повторное использование чата
+
+Два независимых параметра управляют состоянием клиента:
+
+- `keep_browser_open=True` — `ask()` не закрывает browser context после ответа
+  (default). Явный `await client.stop()` всегда закрывает браузер.
+- `reuse_chat=True` — сохраняет последний URL чата в persistent profile и
+  открывает его после создания нового экземпляра клиента (default).
+
+```python
+client = DeepSeekClient(
+    headless=False,
+    profile_dir=".profiles/deepseek",
+    keep_browser_open=True,
+    reuse_chat=True,
+)
+await client.start()
+try:
+    first = await client.ask("Первый вопрос")
+    second = await client.ask("Продолжи предыдущий ответ")  # Тот же чат.
+    print(client.current_chat_url)
+finally:
+    await client.stop()  # Закрывать только при завершении приложения.
+```
+
+Чтобы начать новый chat и удалить сохранённую ссылку:
+
+```python
+await client.reset_chat()
+```
+
+Для stateless single-request сценария используйте
+`keep_browser_open=False, reuse_chat=False`.
+
 ## Вложения: файлы, изображения, аудио и документы
 
 `upload_files()` по-прежнему принимает любые локальные файлы. Для явного типа есть typed API:
@@ -305,4 +339,5 @@ print(capabilities.accept_values)
 - `upload_files(paths)` — загрузка с проверкой принятия каждого файла;
 - `upload_attachments()`, `upload_audio()`, `upload_images()`, `upload_documents()` — typed local attachments;
 - `attachment_capabilities()` — runtime `accept` ограничения file inputs;
+- `current_chat_url` / `reset_chat()` — reusable conversation state;
 - `send_message(prompt)` и `wait_for_response(...)` — низкоуровневые шаги.

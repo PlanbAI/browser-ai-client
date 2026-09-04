@@ -76,6 +76,15 @@ class AskResponseClient(BrowserChatClient):
         return True
 
 
+class AutoCloseAskResponseClient(AskResponseClient):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.stop_calls = 0
+
+    async def stop(self):
+        self.stop_calls += 1
+
+
 class TransientResponseClient(StableResponseClient):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -245,11 +254,30 @@ class BrowserChatClientTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_ask_returns_provider_text(self):
-        client = AskResponseClient("Test", "https://example.test")
+        client = AskResponseClient("Test", "https://example.test", reuse_chat=False)
         client.page = EmptyPage()
         answer = await client.ask("Return this answer")
         self.assertEqual(answer, "Returned by the provider.")
         self.assertEqual(client.sent_prompt, "Return this answer")
+
+    async def test_keep_browser_open_false_stops_after_ask(self):
+        client = AutoCloseAskResponseClient(
+            "Test", "https://example.test", keep_browser_open=False, reuse_chat=False
+        )
+        client.page = EmptyPage()
+        await client.ask("Return this answer")
+        self.assertEqual(client.stop_calls, 1)
+
+    def test_reusable_chat_url_is_saved_per_profile(self):
+        with tempfile.TemporaryDirectory() as directory:
+            profile_dir = Path(directory)
+            client = BrowserChatClient("DeepSeek", "https://chat.deepseek.com/", profile_dir=profile_dir)
+            client.page = type("ChatPage", (), {"url": "https://chat.deepseek.com/a/chat-id"})()
+            client._remember_chat_url()
+            restored = BrowserChatClient("DeepSeek", "https://chat.deepseek.com/", profile_dir=profile_dir)
+            self.assertEqual(restored.current_chat_url, "https://chat.deepseek.com/a/chat-id")
+            restored.reuse_chat = False
+            self.assertIsNone(restored.current_chat_url)
 
     async def test_wait_retries_after_transient_navigation(self):
         client = TransientResponseClient("Test", "https://example.test")

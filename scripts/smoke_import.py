@@ -24,7 +24,7 @@ def main() -> None:
         methods = (
             "start", "stop", "ensure_ready", "ask", "upload_files", "upload_attachments", "upload_audio",
             "upload_images", "upload_documents", "attachment_capabilities", "send_message", "wait_for_response",
-            "login", "wait_for_manual_login", "login_with_google", "wait_for_google_login",
+            "login", "wait_for_manual_login", "login_with_google", "wait_for_google_login", "reset_chat",
         )
         assert all(callable(getattr(client, method)) for method in methods)
         print(f"OK: {client_type.__name__}")

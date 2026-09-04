@@ -84,6 +84,18 @@ microphone/voice-recording: UI permissions для записи звука provid
 после `ResponseTimeoutError`. Login и upload errors не должны скрываться
 fallback-ом.
 
+## Browser lifetime и reusable chat
+
+- `keep_browser_open=True` (default) не вызывает automatic `stop()` после
+  `ask()`. `stop()` всегда остаётся явным shutdown.
+- `reuse_chat=True` (default) сохраняет последний provider conversation URL в
+  private profile state и восстанавливает его для нового client instance.
+- `reset_chat()` удаляет сохранённую ссылку и открывает новый chat.
+- `keep_browser_open=False, reuse_chat=False` предназначены для stateless
+  single-request сценариев.
+- Не меняй эти два флага как одну настройку: browser lifecycle и conversation
+  reuse независимы.
+
 ## Persistent profiles и авторизация
 
 - По умолчанию профиль каждого provider находится в
@@ -131,6 +143,8 @@ fallback-ом.
 - Версия `0.10.0` добавляет typed attachments и выбирает file input по текущему
   HTML `accept` атрибуту. Формат всё равно окончательно принимает или отклоняет
   сам provider; отклонение должно приводить к `UploadError`.
+- Версия `0.11.0` добавляет persistent reusable-chat URL и configurable
+  automatic browser cleanup.
 
 ## Проверки перед завершением изменений
 
