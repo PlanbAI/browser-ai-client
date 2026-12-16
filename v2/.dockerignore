@@ -1,0 +1,10 @@
+.git
+.env
+.env.*
+profiles
+.browser_profiles
+.venv
+**/__pycache__
+.pytest_cache
+tests
+

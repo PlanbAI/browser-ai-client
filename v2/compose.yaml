@@ -1,0 +1,46 @@
+services:
+  ai-gateway:
+    build: .
+    image: browser-ai-gateway:2.0.0
+    init: true
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      VNC_PASSWORD: ""
+    volumes:
+      - profiles:/data
+    networks:
+      - clients
+    shm_size: 256mb
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    stop_grace_period: 30s
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+  login:
+    profiles: [maintenance]
+    build: .
+    image: browser-ai-gateway:2.0.0
+    init: true
+    command: [login]
+    env_file: .env
+    volumes:
+      - profiles:/data
+    networks:
+      - maintenance
+    ports:
+      - "127.0.0.1:6080:6080"
+    shm_size: 256mb
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    stop_grace_period: 30s
+volumes:
+  profiles:
+networks:
+  clients:
+    external: true
+    name: ai-clients
+  maintenance: {}

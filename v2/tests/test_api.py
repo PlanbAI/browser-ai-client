@@ -1,0 +1,99 @@
+import asyncio
+import pytest
+from fastapi.testclient import TestClient
+from gateway.api import create_app
+from gateway.errors import GatewayError
+from gateway.settings import Settings
+from gateway.service import ProviderSlot
+
+TOKEN = 'a' * 32
+HEADERS = {'Authorization': 'Bearer ' + TOKEN}
+REQ = {'model': 'deepseek-web', 'messages': [{'role': 'user', 'content': 'hello'}]}
+
+class Fake:
+    def __init__(self, fail=None):
+        self.fail = fail
+        self.prompts = []
+        self.active = self.peak = 0
+    async def ask(self, prompt):
+        self.prompts.append(prompt)
+        self.active += 1
+        self.peak = max(self.peak, self.active)
+        try:
+            await asyncio.sleep(.01)
+            if self.fail:
+                raise self.fail
+            return 'answer'
+        finally:
+            self.active -= 1
+    async def close(self):
+        pass
+
+@pytest.fixture
+def api():
+    f = Fake()
+    with TestClient(create_app(Settings(TOKEN), {'deepseek': f})) as c:
+        yield c, f
+
+def test_health(api):
+    c, _ = api
+    assert c.get('/health').json()['version'] == '2.0.0'
+
+def test_auth(api):
+    c, f = api
+    assert c.get('/v1/models').status_code == 401
+    assert c.post('/v1/chat/completions', json=REQ).status_code == 401
+    assert f.prompts == []
+
+def test_models(api):
+    c, _ = api
+    assert c.get('/v1/models', headers=HEADERS).json()['data'][0]['id'] == 'deepseek-web'
+
+def test_completion(api):
+    c, f = api
+    r = c.post('/v1/chat/completions', json=REQ, headers=HEADERS)
+    assert r.status_code == 200, r.text
+    assert r.json()['choices'][0]['message']['content'] == 'answer'
+    assert f.prompts == ['hello']
+
+def test_history(api):
+    c, f = api
+    r = c.post('/v1/chat/completions', json={**REQ, 'messages': [{'role': 'system','content':'style'}, *REQ['messages']]}, headers=HEADERS)
+    assert r.status_code == 200
+    assert 'style' in f.prompts[0] and 'hello' in f.prompts[0]
+
+@pytest.mark.parametrize('change,status', [({'stream':True},400), ({'model':'missing'},404), ({'messages':[]},400), ({'temperature':0.1},400), ({'messages':[{'role':'assistant','content':'hi'}]},400)])
+def test_rejections(api, change, status):
+    c, f = api
+    assert c.post('/v1/chat/completions', json={**REQ, **change}, headers=HEADERS).status_code == status
+    assert f.prompts == []
+
+def test_large_body(api):
+    c, _ = api
+    assert c.post('/v1/chat/completions', content=b'x'*500000, headers=HEADERS).status_code == 413
+
+def test_pause():
+    f = Fake(GatewayError('auth_required', 'login'))
+    with TestClient(create_app(Settings(TOKEN), {'deepseek':f})) as c:
+        for code in ('auth_required', 'provider_paused'):
+            r = c.post('/v1/chat/completions', json=REQ, headers=HEADERS)
+            assert r.json()['error']['code'] == code
+        assert f.prompts == ['hello']
+        assert c.get('/providers', headers=HEADERS).json()['deepseek-web']['state'] == 'AUTH_REQUIRED'
+
+def test_serialization_and_parallel_slots():
+    async def run():
+        a, b = Fake(), Fake()
+        x, y = ProviderSlot(a, Settings(TOKEN)), ProviderSlot(b, Settings(TOKEN))
+        await asyncio.gather(x.ask('1'), x.ask('2'), y.ask('3'))
+        assert a.peak == 1 and a.prompts == ['1','2'] and b.prompts == ['3']
+    asyncio.run(run())
+
+def test_queue_full():
+    async def run():
+        f = Fake()
+        x = ProviderSlot(f, Settings(TOKEN,max_pending=1))
+        result = await asyncio.gather(x.ask('1'),x.ask('2'),x.ask('3'),return_exceptions=True)
+        assert any(isinstance(v,GatewayError) and v.code=='queue_full' for v in result)
+        assert x.pending == 0
+    asyncio.run(run())

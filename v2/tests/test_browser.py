@@ -1,0 +1,59 @@
+"""Offline DOM tests, using a local Chromium and synthetic HTML without network access."""
+import asyncio
+import os
+import shutil
+from pathlib import Path
+import pytest
+from playwright.async_api import async_playwright
+from gateway.browser import wait_response, check_page, response_snapshot
+from gateway.errors import GatewayError
+from gateway.providers import Provider
+
+P = Provider('https://fixture.invalid/', ('textarea',), ('.reply',), ('#stop',), ('#done',))
+
+async def with_page(test, html):
+    async with async_playwright() as pw:
+        exe = os.getenv('TEST_CHROMIUM') or shutil.which('chromium')
+        if not exe and not Path(pw.chromium.executable_path).exists():
+            pytest.skip('Chromium not installed')
+        browser = await pw.chromium.launch(headless=True, executable_path=exe)
+        try:
+            page = await browser.new_page()
+            await page.set_content(html)
+            class FixturePage:
+                url = P.url
+                def __getattr__(self, name):
+                    return getattr(page, name)
+            await test(FixturePage())
+        finally:
+            await browser.close()
+
+def test_generation_marker():
+    async def run(page):
+        assert await wait_response(page, P, 9) == 'Complete answer'
+    asyncio.run(with_page(run, '''<div class="reply">Partial</div><button id="stop">Stop</button>
+      <script>setTimeout(()=>{document.querySelector('.reply').textContent='Complete answer';document.querySelector('#stop').remove()},1200)</script>'''))
+
+def test_no_marker_no_success():
+    async def run(page):
+        with pytest.raises(GatewayError, match='Completion not confirmed'):
+            await wait_response(page, P, 2)
+    asyncio.run(with_page(run, '<div class="reply">Incomplete</div>'))
+
+def test_preexisting_done_marker():
+    async def run(page):
+        with pytest.raises(GatewayError, match='Completion not confirmed'):
+            await wait_response(page, P, 2, done_at_start=True)
+    asyncio.run(with_page(run, '<div class="reply">Incomplete</div><button id="done">Copy</button>'))
+
+def test_rate_limit():
+    async def run(page):
+        with pytest.raises(GatewayError) as err:
+            await check_page(page, P)
+        assert err.value.code == 'rate_limited'
+    asyncio.run(with_page(run, '<div role="alert">Rate limit reached</div>'))
+
+def test_hidden_responses_ignored():
+    async def run(page):
+        assert await response_snapshot(page, P.response) == ('.reply', ['visible'])
+    asyncio.run(with_page(run, '<div class="reply">visible</div><div class="reply" hidden>hidden</div>'))

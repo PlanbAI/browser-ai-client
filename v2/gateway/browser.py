@@ -1,0 +1,159 @@
+import asyncio
+import time
+from urllib.parse import urlparse
+from playwright.async_api import async_playwright, Error as PlaywrightError
+from .errors import GatewayError
+from .providers import Provider
+
+
+async def visible(page, selectors):
+    for selector in selectors:
+        loc = page.locator(selector)
+        for i in range(await loc.count()):
+            item = loc.nth(i)
+            if await item.is_visible():
+                return item
+    return None
+
+
+async def response_snapshot(page, selectors):
+    for selector in selectors:
+        loc = page.locator(selector)
+        values = []
+        for i in range(await loc.count()):
+            item = loc.nth(i)
+            if await item.is_visible():
+                values.append((await item.inner_text()).strip())
+        if values:
+            return selector, values
+    return '', []
+
+
+async def check_page(page, provider):
+    parsed = urlparse(page.url)
+    if parsed.hostname == 'accounts.google.com' or any(x in parsed.path.lower() for x in ('/login', '/signin', '/sign-in', '/auth')):
+        raise GatewayError('auth_required', 'Manual sign-in required')
+    if parsed.hostname != urlparse(provider.url).hostname or parsed.scheme != 'https':
+        raise GatewayError('unexpected_navigation', 'Unexpected provider navigation; inspect manually')
+    if await visible(page, ('iframe[src*="captcha" i]', 'iframe[src*="challenge" i]', 'input[name="cf-turnstile-response"]')):
+        raise GatewayError('challenge_required', 'Manual verification required')
+    for selector in ('[role="alert"]', '[role="alertdialog"]'):
+        loc = page.locator(selector)
+        for i in range(min(await loc.count(), 20)):
+            node = loc.nth(i)
+            if not await node.is_visible():
+                continue
+            msg = (await node.inner_text()).lower()
+            if any(x in msg for x in ('rate limit', 'too many requests', 'usage limit', 'quota exceeded', 'try again later')):
+                raise GatewayError('rate_limited', 'Provider limit reached; inspect manually', 429)
+
+
+async def wait_response(page, provider, timeout, *, done_at_start=False):
+    deadline = time.monotonic() + timeout
+    previous = None
+    unchanged = 0
+    saw_stop = False
+    while time.monotonic() < deadline:
+        await check_page(page, provider)
+        _, replies = await response_snapshot(page, provider.response)
+        stop = await visible(page, provider.stop) is not None
+        saw_stop = saw_stop or stop
+        done = not done_at_start and await visible(page, provider.done) is not None
+        text = replies[-1] if replies else ''
+        if text and not stop and (saw_stop or done):
+            unchanged = unchanged + 1 if text == previous else 0
+            if unchanged >= 3:
+                return text
+        else:
+            unchanged = 0
+        previous = text
+        await asyncio.sleep(1)
+    raise GatewayError('response_timeout', 'Completion not confirmed; request may have been submitted', 504)
+
+
+class BrowserAdapter:
+    def __init__(self, name, provider: Provider, settings):
+        self.name, self.provider, self.settings = name, provider, settings
+        self.context = self.playwright = None
+
+    async def start(self):
+        if self.context is not None:
+            return
+        self.settings.profile_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        profile = self.settings.profile_root / self.name
+        profile.mkdir(exist_ok=True, mode=0o700)
+        self.playwright = await async_playwright().start()
+        try:
+            self.context = await self.playwright.chromium.launch_persistent_context(
+                str(profile), headless=False, chromium_sandbox=self.settings.sandbox,
+                viewport={'width': 1280, 'height': 800}, locale='en-US',
+                accept_downloads=False, timeout=30000,
+            )
+            self.context.set_default_timeout(10000)
+        except BaseException:
+            await self.close()
+            raise
+
+    async def close(self):
+        ctx, pw = self.context, self.playwright
+        self.context = self.playwright = None
+        try:
+            if ctx:
+                await ctx.close()
+        finally:
+            if pw:
+                await pw.stop()
+
+    async def ask(self, prompt):
+        page = None
+        attempted = False
+        try:
+            await self.start()
+            page = await self.context.new_page()
+            await page.goto(self.provider.url, wait_until='domcontentloaded', timeout=30000)
+            # Never reuse a previous conversation, even if the site redirects.
+            deadline = time.monotonic() + 20
+            composer = None
+            while time.monotonic() < deadline:
+                await check_page(page, self.provider)
+                composer = await visible(page, self.provider.composer)
+                if composer:
+                    break
+                if await visible(page, ('a:has-text("Sign in")', 'button:has-text("Log in")', 'input[type="password"]')):
+                    raise GatewayError('auth_required', 'Manual sign-in required')
+                await asyncio.sleep(.5)
+            if not composer:
+                raise GatewayError('ui_changed', 'Composer not found; inspect login and selectors')
+            await asyncio.sleep(1)
+            await check_page(page, self.provider)
+            if urlparse(page.url).path.rstrip('/') != urlparse(self.provider.url).path.rstrip('/'):
+                raise GatewayError('ui_changed', 'Provider did not open a fresh chat')
+            if (await response_snapshot(page, self.provider.response))[1] or await visible(page, self.provider.stop):
+                raise GatewayError('ui_changed', 'Fresh conversation could not be verified')
+            existing = await composer.evaluate('(e) => e.value ?? e.innerText ?? ""')
+            if existing.strip():
+                raise GatewayError('ui_changed', 'Composer already contains text')
+            await composer.fill(prompt)
+            await check_page(page, self.provider)
+            done_at_start = await visible(page, self.provider.done) is not None
+            attempted = True
+            send = await visible(page, self.provider.send)
+            if send:
+                await send.click()
+            else:
+                await composer.press('Enter')
+            return await wait_response(page, self.provider, self.settings.response_timeout, done_at_start=done_at_start)
+        except PlaywrightError:
+            try:
+                await self.close()
+            except Exception:
+                pass
+            if attempted:
+                raise GatewayError('submission_unknown', 'Browser failed after submission attempt; do not retry automatically', 502) from None
+            raise GatewayError('browser_unavailable', 'Browser unavailable before submission') from None
+        finally:
+            if page and not page.is_closed():
+                try:
+                    await page.close()
+                except PlaywrightError:
+                    pass

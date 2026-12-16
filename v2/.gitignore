@@ -1,0 +1,10 @@
+.env
+.env.*
+!.env.example
+profiles/
+.browser_profiles/
+__pycache__/
+.pytest_cache/
+*.egg-info/
+.venv/
+*.pyc
