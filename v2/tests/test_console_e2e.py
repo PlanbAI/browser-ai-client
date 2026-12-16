@@ -112,6 +112,17 @@ def test_test_console_browser_e2e():
                         catch { navigator.clipboard.writeText = stub.writeText; }
                     }""")
 
+                    # Token masking can be toggled with the checkbox; nothing is persisted.
+                    assert await page.get_attribute('#token', 'type') == 'password'
+                    assert await page.is_checked('#showtoken') is False
+                    await page.fill('#token', TOKEN)
+                    await page.check('#showtoken')
+                    assert await page.get_attribute('#token', 'type') == 'text'
+                    assert await page.input_value('#token') == TOKEN
+                    assert TOKEN not in await page.content()
+                    await page.uncheck('#showtoken')
+                    assert await page.get_attribute('#token', 'type') == 'password'
+
                     # Invalid token: errors are displayed, no catalog, no submission.
                     await page.fill('#token', 'wrong-token')
                     await page.click('#refresh')

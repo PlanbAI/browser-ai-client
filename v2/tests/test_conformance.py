@@ -533,3 +533,8 @@ def test_console_assets_have_security_headers_and_use_public_api():
 
         # The console has an explicit copy-response control and surfaces routing attempts.
         assert 'copyresponse' in script and 'attempts:' in script
+        html = client.get('/test').text
+        assert 'id="token" type="password"' in html
+        assert 'id="showtoken" type="checkbox"' in html
+        assert "el('showtoken').addEventListener('change'" in script
+        assert "el('token').type = el('showtoken').checked ? 'text' : 'password'" in script

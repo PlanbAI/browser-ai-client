@@ -6,6 +6,7 @@ HTML = """<!doctype html>
 <title>AI Gateway Test Console</title><link rel="stylesheet" href="/test/style.css"><script defer src="/test/app.js"></script></head>
 <body><main><h1>AI Gateway / Test Console</h1><p>Send through the same authenticated API as your applications. No automatic retries.</p>
 <label>Gateway token <input id="token" type="password" autocomplete="off" spellcheck="false"></label>
+<label class="inline"><input id="showtoken" type="checkbox"> Show token</label>
 <button id="refresh">Refresh providers</button><p id="status" role="status"></p>
 <section><h2>Providers</h2><pre id="providers">Not loaded</pre><p id="availability"></p></section>
 <section><h2>Request</h2><label>Strategy <select id="strategy"><option>fixed</option><option>first_available</option><option>fallback</option><option>priority</option></select></label>
@@ -19,7 +20,7 @@ HTML = """<!doctype html>
 <details><summary>Response JSON</summary><pre id="response"></pre></details></section>
 </main></body></html>"""
 
-CSS = """*{box-sizing:border-box}body{font:16px system-ui,sans-serif;background:#f4f6fa;color:#172135;margin:0}main{max-width:960px;margin:auto;padding:24px}section{background:white;border:1px solid #d5dce7;border-radius:12px;padding:18px;margin:18px 0}label{display:block;margin:12px 0}input:not([type=checkbox]),textarea,select{display:block;width:100%;padding:10px;border:1px solid #aeb8c7;border-radius:6px;font:inherit}button{padding:9px 14px;border:1px solid #7891b4;background:#e9f1fb;border-radius:6px;color:#152943;font:inherit;cursor:pointer;margin:4px 0}button:disabled{opacity:.5;cursor:default}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;overflow:auto;background:#f0f3f8;padding:12px;border-radius:6px}h1{font-size:26px}h2{font-size:18px}"""
+CSS = """*{box-sizing:border-box}body{font:16px system-ui,sans-serif;background:#f4f6fa;color:#172135;margin:0}main{max-width:960px;margin:auto;padding:24px}section{background:white;border:1px solid #d5dce7;border-radius:12px;padding:18px;margin:18px 0}label{display:block;margin:12px 0}label.inline{display:inline-flex;align-items:center;gap:8px;margin-top:0}input:not([type=checkbox]),textarea,select{display:block;width:100%;padding:10px;border:1px solid #aeb8c7;border-radius:6px;font:inherit}button{padding:9px 14px;border:1px solid #7891b4;background:#e9f1fb;border-radius:6px;color:#152943;font:inherit;cursor:pointer;margin:4px 0}button:disabled{opacity:.5;cursor:default}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;overflow:auto;background:#f0f3f8;padding:12px;border-radius:6px}h1{font-size:26px}h2{font-size:18px}"""
 
 JS = r"""
 'use strict';
@@ -108,6 +109,7 @@ async function copy(value) {
     catch { show('status','Clipboard unavailable; select text manually'); }
 }
 el('strategy').addEventListener('change',sync);
+el('showtoken').addEventListener('change',()=>{ el('token').type = el('showtoken').checked ? 'text' : 'password'; });
 el('refresh').addEventListener('click',refresh);
 el('send').addEventListener('click',send);
 el('clear').addEventListener('click',()=>{lastRequest=null; for(const id of ['summary','answer','request','response'])show(id,'');});
