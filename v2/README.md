@@ -138,3 +138,7 @@ sh -n entrypoint.sh
 ```
 
 Офлайн-тесты браузера используют синтетические HTML-страницы (без обращения к провайдерам); можно указать `TEST_CHROMIUM=/usr/bin/chromium`. Проверка Docker должна выполняться отдельно на сервере: `docker compose config --quiet`, `docker compose build`, `docker compose up -d`, затем healthcheck и ручной тест авторизации. Не публикуйте вывод `docker compose config` с секретами.
+
+## 6. Mandatory acceptance requirements
+
+See [REQUIREMENTS.md](REQUIREMENTS.md) for cross-container access, Test Console, four routing strategies, working/free AI discovery and local workstation API access via opt-in SSH tunnel. FR-01 has an initial implementation but has not passed deployment acceptance; FR-02 through FR-05 are requirements pending implementation/validation. FR-06 reserves a transport-neutral extension point for a future workstation-hosted Qwen adapter; its implementation and connection are deferred. Existing endpoints and fixed-model behavior remain unchanged until implementation. Do not treat proposed endpoints or addresses as currently active.

@@ -25,3 +25,8 @@ Date: 2026-12-16. Target: Debian 13 headless, Docker Compose, VM bot-hosting. No
 5. Add official API adapters, persisted status/queue metadata, per-client auth, native sessions, streaming, attachments, metrics and admin panel only after MVP validation.
 ## GitHub import update — 2026-12-16
 Branch v2.0 created successfully after permissions were restored. Import targets v2/ only; main is unchanged. Deployment and live tests remain pending.
+
+## Requirements and preflight — 2026-12-16
+- Added REQUIREMENTS.md: FR-01 cross-container API (initial implementation, deployment acceptance pending), FR-02 internal Test Console, FR-03 four routing strategies, FR-04 working/free model discovery, FR-05 workstation API access via optional loopback-only SSH tunnel (FR-02–05 pending implementation and acceptance), FR-06 future workstation-hosted Qwen (deferred; transport-neutral extension point only).
+- Operator-reported OpenCode preflight: VM 102 has 967 MiB RAM (658 MiB available), 2 vCPU, 16 GiB disk (13 GiB free); SSH OK, Docker 26.1.5, Compose 2.26.1. Previously denied Docker socket access for planb. No deployment, secret creation or live tests performed. Existing dirty legacy checkout untouched.
+- Next: check host RAM/storage headroom, obtain explicit resize approval, verify guest filesystem and authorized Docker access, implement FR-02–05 with transport-neutral provider boundary, perform offline and deployment acceptance. Prior 19-test claim refers to development environment, not this VM. Do not implement or connect Qwen-local now.
