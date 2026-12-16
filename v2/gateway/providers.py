@@ -15,6 +15,15 @@ class Provider:
 
 
 PROVIDERS = {
+    'chatgpt': Provider(
+        'https://chatgpt.com/',
+        ('#prompt-textarea', 'textarea[name="prompt"]', 'div[contenteditable="true"][data-testid="textbox"]'),
+        ('[data-message-author-role="assistant"]', '[data-testid="conversation-turn-assistant"]'),
+        ('button[data-testid="stop-button"]', 'button[aria-label*="Stop" i]'),
+        ('[data-message-author-role="assistant"] button[aria-label*="Copy" i]',
+         '[data-testid="conversation-turn-assistant"] button[aria-label*="Copy" i]'),
+        ('button[data-testid="send-button"]', 'button[aria-label*="Send" i]'),
+    ),
     'deepseek': Provider(
         'https://chat.deepseek.com/',
         ('textarea', '#chat-input[contenteditable="true"]', 'div[contenteditable="true"][role="textbox"]'),

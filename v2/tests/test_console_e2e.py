@@ -331,7 +331,7 @@ def test_test_console_browser_e2e():
                     providers = json.loads(await page.text_content('#providers'))
                     assert providers[A]['status'] == 'DISABLED'
                     assert providers['perplexity-web']['status'] == 'DISABLED'
-                    assert providers['chatgpt-web']['status'] == 'NOT_IMPLEMENTED'
+                    assert providers['chatgpt-web']['status'] == 'DISABLED'
                     availability = await page.text_content('#availability')
                     assert 'Working:  | Free:  |' in availability
                     assert TOKEN not in await page.content()

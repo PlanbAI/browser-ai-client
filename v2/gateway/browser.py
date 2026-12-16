@@ -88,7 +88,8 @@ class BrowserAdapter:
                 str(profile), headless=False, chromium_sandbox=self.settings.sandbox,
                 viewport={'width': 1280, 'height': 800}, locale='en-US',
                 accept_downloads=False, timeout=30000,
-                **({'channel': self.settings.browser_channel} if self.name == 'gemini' and self.settings.browser_channel else {}),
+                **({'channel': self.settings.browser_channel}
+                   if self.name in {'deepseek', 'gemini', 'chatgpt'} and self.settings.browser_channel else {}),
             )
             self.context.set_default_timeout(10000)
         except BaseException:
