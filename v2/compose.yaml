@@ -33,6 +33,10 @@ services:
       - maintenance
     ports:
       - "127.0.0.1:6080:6080"
+    ulimits:
+      nofile:
+        soft: 1024
+        hard: 4096
     shm_size: 256mb
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
