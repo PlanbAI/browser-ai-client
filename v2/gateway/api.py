@@ -15,6 +15,7 @@ from .settings import Settings
 from .errors import GatewayError
 from .service import ProviderSlot
 from .router import Router, Routing
+from .console import install_console
 
 
 class Message(BaseModel):
@@ -126,4 +127,5 @@ def create_app(settings=None, adapters=None):
         return {'id': request_id, 'object': 'chat.completion', 'created': int(time.time()),
                 'model': selected, 'routing': routing, 'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': text}, 'finish_reason': 'stop'}]}
 
+    install_console(app)
     return app

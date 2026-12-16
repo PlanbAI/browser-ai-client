@@ -1,0 +1,6 @@
+# Optional only after verifying host loopback isolation.
+# On Docker <28 prefer SSH direct to container private IP (see README).
+services:
+  ai-gateway:
+    ports:
+      - "127.0.0.1:8000:8000"

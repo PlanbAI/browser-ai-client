@@ -1,0 +1,132 @@
+"""Self-contained same-origin operator test console; no stored credentials."""
+from fastapi.responses import HTMLResponse, Response
+
+HTML = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI Gateway Test Console</title><link rel="stylesheet" href="/test/style.css"><script defer src="/test/app.js"></script></head>
+<body><main><h1>AI Gateway / Test Console</h1><p>Send through the same authenticated API as your applications. No automatic retries.</p>
+<label>Gateway token <input id="token" type="password" autocomplete="off" spellcheck="false"></label>
+<button id="refresh">Refresh providers</button><p id="status" role="status"></p>
+<section><h2>Providers</h2><pre id="providers">Not loaded</pre><p id="availability"></p></section>
+<section><h2>Request</h2><label>Strategy <select id="strategy"><option>fixed</option><option>first_available</option><option>fallback</option><option>priority</option></select></label>
+<label>Model <select id="model"></select></label>
+<label>Ordered model IDs (comma-separated, alternatives only for fallback) <input id="order" placeholder="deepseek-web,gemini-web"></label>
+<label><input id="skip" type="checkbox"> Skip busy providers</label>
+<label>Prompt <textarea id="prompt" rows="6"></textarea></label>
+<button id="send">Send request</button> <button id="clear">Clear output</button> <button id="copycurl">Copy curl (token placeholder)</button></section>
+<section><h2>Result</h2><p id="summary" role="status"></p><pre id="answer"></pre><button id="copy">Copy answer</button>
+<details><summary>Request JSON</summary><pre id="request"></pre></details>
+<details><summary>Response JSON</summary><pre id="response"></pre></details></section>
+</main></body></html>"""
+
+CSS = """*{box-sizing:border-box}body{font:16px system-ui,sans-serif;background:#f4f6fa;color:#172135;margin:0}main{max-width:960px;margin:auto;padding:24px}section{background:white;border:1px solid #d5dce7;border-radius:12px;padding:18px;margin:18px 0}label{display:block;margin:12px 0}input:not([type=checkbox]),textarea,select{display:block;width:100%;padding:10px;border:1px solid #aeb8c7;border-radius:6px;font:inherit}button{padding:9px 14px;border:1px solid #7891b4;background:#e9f1fb;border-radius:6px;color:#152943;font:inherit;cursor:pointer;margin:4px 0}button:disabled{opacity:.5;cursor:default}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;overflow:auto;background:#f0f3f8;padding:12px;border-radius:6px}h1{font-size:26px}h2{font-size:18px}"""
+
+JS = r"""
+'use strict';
+const el = id => document.getElementById(id);
+let pending = false;
+let lastRequest = null;
+const show = (id, value) => { el(id).textContent = String(value ?? ''); };
+async function call(path, options = {}) {
+    const headers = {'Authorization': 'Bearer ' + el('token').value};
+    if (options.body) headers['Content-Type'] = 'application/json';
+    const res = await fetch(path, {...options, headers, cache:'no-store', credentials:'omit', redirect:'error'});
+    const raw = await res.text();
+    let data;
+    try { data = JSON.parse(raw); } catch { data = {error:{message:raw}}; }
+    return {res, data, bytes:new TextEncoder().encode(raw).length};
+}
+function sync() {
+    const s = el('strategy').value;
+    el('model').disabled = s === 'first_available' || s === 'priority';
+    el('order').disabled = s === 'fixed';
+    el('skip').disabled = s === 'fixed' || s === 'first_available';
+}
+async function refresh() {
+    el('refresh').disabled = true;
+    try {
+        const [models, states, working, free] = await Promise.all([
+            call('/v1/models'), call('/providers'), call('/v1/models/available?mode=working'), call('/v1/models/available?mode=free')]);
+        for (const x of [models,states,working,free]) {
+            if (!x.res.ok) throw Error(x.data.error?.message || 'HTTP ' + x.res.status);
+        }
+        const previous = el('model').value;
+        el('model').replaceChildren();
+        for (const m of models.data.data) {
+            const opt = document.createElement('option');
+            opt.value = m.id; opt.textContent = m.id;
+            el('model').appendChild(opt);
+        }
+        if ([...el('model').options].some(o => o.value === previous)) el('model').value = previous;
+        show('providers',JSON.stringify(states.data,null,2));
+        show('availability','Working: '+working.data.data.map(m=>m.id).join(', ')+' | Free: '+free.data.data.map(m=>m.id).join(', '));
+        show('status', models.data.data.length ? 'Catalog refreshed' : 'No enabled providers');
+    } catch (e) { show('status',e.message); el('model').replaceChildren(); show('providers','Unavailable'); show('availability',''); }
+    finally { el('refresh').disabled = false; sync(); }
+}
+function build() {
+    const strategy = el('strategy').value;
+    const auto = strategy === 'first_available' || strategy === 'priority';
+    const model = auto ? 'auto' : el('model').value;
+    if (!model || !el('prompt').value.trim()) throw Error('Select a model and enter a prompt');
+    const routing = {strategy};
+    if (strategy !== 'fixed') {
+        const order = el('order').value.split(',').map(s=>s.trim()).filter(Boolean);
+        if (order.length) routing.order = order;
+        if (strategy !== 'first_available') routing.skip_busy = el('skip').checked;
+    }
+    return {model, messages:[{role:'user',content:el('prompt').value}], routing};
+}
+async function send() {
+    if (pending) return;
+    let request;
+    try { request = build(); } catch(e) { show('summary',e.message); return; }
+    pending = true; el('send').disabled = true; el('clear').disabled = true;
+    lastRequest = request;
+    show('request',JSON.stringify(request,null,2)); show('response',''); show('answer','');
+    show('summary','Request pending; do not retry.');
+    const started = performance.now();
+    try {
+        const {res,data,bytes} = await call('/v1/chat/completions',{method:'POST',body:JSON.stringify(request)});
+        const routing = data.routing || data.error?.routing || {};
+        show('summary','HTTP '+res.status+' | '+((performance.now()-started)/1000).toFixed(2)+' s | '+bytes+' bytes | '+(data.model || routing.selected || 'no selected model')+' | '+(data.error?.code || 'ok'));
+        show('answer',res.ok ? data.choices?.[0]?.message?.content : (data.error?.message || 'Request failed')+' (submission: '+(data.error?.submission || 'unknown')+')');
+        show('response',JSON.stringify(data,null,2));
+    } catch(e) { show('summary','Network error: submission outcome may be unknown. Inspect before retrying. '+e.message); }
+    finally { pending=false; el('send').disabled=false; el('clear').disabled=false; }
+}
+async function copy(value) {
+    try { await navigator.clipboard.writeText(value); show('status','Copied'); }
+    catch { show('status','Clipboard unavailable; select text manually'); }
+}
+el('strategy').addEventListener('change',sync);
+el('refresh').addEventListener('click',refresh);
+el('send').addEventListener('click',send);
+el('clear').addEventListener('click',()=>{lastRequest=null; for(const id of ['summary','answer','request','response'])show(id,'');});
+el('copy').addEventListener('click',()=>copy(el('answer').textContent));
+el('copycurl').addEventListener('click',()=>{
+    try {
+        const req=lastRequest || build();
+        const q=s=>"'"+s.replace(/'/g,"'\\''")+"'";
+        copy('curl '+q(location.origin+'/v1/chat/completions')+' -H '+q('Authorization: Bearer YOUR_GATEWAY_TOKEN')+' -H '+q('Content-Type: application/json')+' --data-binary '+q(JSON.stringify(req)));
+    } catch(e){show('status',e.message);}
+});
+sync();
+"""
+
+HEADERS = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+           'Referrer-Policy': 'no-referrer',
+           'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"}
+
+def install_console(app):
+    @app.get('/test', include_in_schema=False)
+    async def console():
+        return HTMLResponse(HTML, headers=HEADERS)
+
+    @app.get('/test/app.js', include_in_schema=False)
+    async def script():
+        return Response(JS, media_type='application/javascript', headers=HEADERS)
+
+    @app.get('/test/style.css', include_in_schema=False)
+    async def style():
+        return Response(CSS, media_type='text/css', headers=HEADERS)

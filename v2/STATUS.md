@@ -34,3 +34,10 @@ Branch v2.0 created successfully after permissions were restored. Import targets
 ## Routing checkpoint — 2026-12-16
 - Added transport-neutral adapter protocol, explicit submission certainty, routing and availability discovery, configurable freshness and order. Concrete model requests remain fixed; explicit fixed requests can establish initial verification by successful response. Automatic strategies only use recently successful providers. No periodic prompt probes. Disabled/legacy-only providers appear in diagnostics.
 - Source changes committed; tests for this checkpoint not yet executed. Next: add routing regression tests, verify safe fallback/deadlines, implement console and workstation access. No VM changes or Qwen connection.
+
+
+## Console, workstation and routing tests checkpoint — 2026-12-16
+- Added self-contained /test console, same-origin authenticated API calls, model/strategy/order controls, working/free status, raw JSON, elapsed time and sanitized curl. Console routes return no-store and CSP. Added optional loopback Compose override; for target Docker 26.1.5 recommend SSH directly to current container private IP without publishing host port, pending actual reachability/isolation check.
+- Added deterministic routing/discovery/console source tests. No execution environment or target SSH access used in this checkpoint; test results NOT verified. Earlier 19-pass result is historical and not valid for current HEAD.
+- Remaining: run pytest and actual browser console E2E; verify shared deadlines, queue saturation/fairness, explicit validation/recovery and read-only health refresh, provider capability metadata, routing configuration and failure edge cases. Verify Docker dependency availability, build and resource headroom, real cross-container and workstation acceptance. Do not claim FR-01–05 accepted yet. FR-06 remains deferred.
+- No VM, Docker privileges, existing local checkout or Qwen changes.

@@ -142,3 +142,27 @@ sh -n entrypoint.sh
 ## 6. Mandatory acceptance requirements
 
 See [REQUIREMENTS.md](REQUIREMENTS.md) for cross-container access, Test Console, four routing strategies, working/free AI discovery and local workstation API access via opt-in SSH tunnel. FR-01 has an initial implementation but has not passed deployment acceptance; FR-02 through FR-05 are requirements pending implementation/validation. FR-06 reserves a transport-neutral extension point for a future workstation-hosted Qwen adapter; its implementation and connection are deferred. Existing endpoints and fixed-model behavior remain unchanged until implementation. Do not treat proposed endpoints or addresses as currently active.
+
+
+## 7. Routing and availability (implementation checkpoint)
+
+Concrete model with no routing object remains fixed. For automatic selection use model=auto. Examples of request bodies:
+
+- Fixed: model=deepseek-web, routing={"strategy":"fixed"}.
+- First free: model=auto, routing={"strategy":"first_available"}.
+- Preferred with fallback: model=deepseek-web, routing={"strategy":"fallback","order":["gemini-web"]}.
+- Priority: model=auto, routing={"strategy":"priority","order":["gemini-web","deepseek-web"],"skip_busy":true}.
+
+Include the usual messages array; OpenAI SDK callers pass routing via extra_body. Automatic candidates need a recent successful fixed-model request (explicitly authorized by operator), not merely a successful login. After restart readiness is unverified. HEALTH_TTL controls age of last success; no hidden prompt probes. The enabled catalog /v1/models differs from /v1/models/available?mode=working or mode=free. /providers includes disabled and not-yet-implemented adapters. Automatic retries after uncertain submission are forbidden.
+
+## 8. Test Console and workstation access (implementation checkpoint)
+
+The /test page uses the same REST API; enter the bearer token manually and Refresh providers. Credentials remain in page memory. Choose strategy, model, order and prompt, then explicitly send. It is not a noVNC login screen.
+
+On this target Docker 26.1.5, publishing a localhost port is not a sufficient isolation guarantee against same-L2 hosts. Prefer no port publication: obtain the current container private IPv4 address on the VM using authorized Docker access and inspect the ai-clients network. From Windows use SSH local forwarding to that private IP through bot-hosting:
+
+    ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8000:CONTAINER_PRIVATE_IP:8000 bot-hosting
+
+Substitute the real private IP, confirm reachability from the VM, and recreate the tunnel if IP changes. Do not configure a fixed IP or change SSH policies. Then open http://127.0.0.1:8000/test or use http://127.0.0.1:8000/v1 as AI_BASE_URL. Server containers continue using http://ai-gateway:8000/v1. The optional compose.dev-access.yaml loopback mapping is for environments where actual network isolation has been verified; do not enable it on the target until that is proven. All protected endpoints still require token.
+
+No new source tests or deployment acceptance have been executed for this checkpoint; see STATUS.md.
