@@ -79,3 +79,25 @@ def test_deepseek_user_copy_is_not_completion():
       <div role="button"><div class="ds-cross-fade">Copy</div></div></div>
       <div data-virtual-list-item-key="2">
       <div class="ds-assistant-message-main-content ds-markdown">Partial</div></div>'''))
+
+def test_chatgpt_anonymous_completed_answer():
+    async def run(page):
+        page.url = PROVIDERS['chatgpt'].url
+        assert await wait_response(page, PROVIDERS['chatgpt'], 9) == 'Complete answer'
+    asyncio.run(with_page(run, '''<li data-message-role="assistant">
+      <div data-assistant-markdown-root>Partial</div></li>
+      <script>setTimeout(()=>{
+        const item = document.querySelector('[data-message-role="assistant"]');
+        item.querySelector('[data-assistant-markdown-root]').textContent = 'Complete answer';
+        item.setAttribute('data-message-complete', '');
+        item.insertAdjacentHTML('beforeend', '<div data-assistant-message-actions><button data-copy-message>Copy</button></div>');
+      }, 1200)</script>'''))
+
+def test_chatgpt_partial_answer_is_not_complete():
+    async def run(page):
+        page.url = PROVIDERS['chatgpt'].url
+        with pytest.raises(GatewayError, match='Completion not confirmed'):
+            await wait_response(page, PROVIDERS['chatgpt'], 2)
+    asyncio.run(with_page(run, '''<li data-message-role="assistant">
+      <div data-assistant-markdown-root>Partial</div>
+      <div data-assistant-message-actions><button data-copy-message>Copy</button></div></li>'''))
