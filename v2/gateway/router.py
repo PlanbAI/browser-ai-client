@@ -19,6 +19,8 @@ class Router:
         for order in (settings.default_order, settings.fallback_order):
             if len(set(order)) != len(order) or set(order) - slots.keys():
                 raise RuntimeError('Invalid configured routing order')
+        if settings.default_strategy not in {'first_available', 'priority'}:
+            raise RuntimeError('Invalid configured default strategy')
 
     def notify(self):
         self.changed.set()
@@ -27,10 +29,12 @@ class Router:
         if route is None:
             route = Routing(strategy='fixed' if model != 'auto' else self.settings.default_strategy)
         strategy = route.strategy
-        if strategy in {'fixed', 'fallback'} and model not in self.slots:
-            raise GatewayError('model_not_found', 'Model is not enabled', 404, submission='not_submitted')
-        if strategy in {'first_available', 'priority'} and model != 'auto':
+        if model == 'auto' and strategy in {'fixed', 'fallback'}:
+            raise GatewayError('invalid_routing', 'Automatic model requires an automatic strategy', 400, submission='not_submitted')
+        if model != 'auto' and strategy in {'first_available', 'priority'}:
             raise GatewayError('invalid_routing', 'Automatic strategy requires model=auto', 400, submission='not_submitted')
+        if model != 'auto' and model not in self.slots:
+            raise GatewayError('model_not_found', 'Model is not enabled', 404, submission='not_submitted')
         if strategy == 'fixed':
             if route.order is not None or route.skip_busy:
                 raise GatewayError('invalid_routing', 'Fixed routing cannot use order or skip_busy', 400, submission='not_submitted')
@@ -53,8 +57,14 @@ class Router:
         return route, order
 
     async def ask(self, model, route, prompt, request_id):
-        route, order = self.plan(model, route)
-        meta = {'strategy': route.strategy, 'request_id': request_id, 'attempts': [], 'selected': None}
+        meta = {'strategy': route.strategy if route is not None else ('fixed' if model != 'auto' else self.settings.default_strategy),
+                'request_id': request_id, 'attempts': [], 'selected': None}
+        try:
+            route, order = self.plan(model, route)
+        except GatewayError as exc:
+            exc.routing = meta
+            raise
+        meta['strategy'] = route.strategy
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.settings.queue_timeout
         total_deadline = deadline + self.settings.response_timeout + 90

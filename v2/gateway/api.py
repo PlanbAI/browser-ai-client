@@ -35,6 +35,8 @@ class ChatRequest(BaseModel):
 def prompt_for(messages):
     if messages[-1].role != 'user':
         raise GatewayError('invalid_request', 'Last message must have user role', 400, submission='not_submitted')
+    if not messages[-1].content.strip():
+        raise GatewayError('invalid_request', 'Empty prompt', 400, submission='not_submitted')
     if len(messages) == 1:
         prompt = messages[0].content
     else:
@@ -113,8 +115,15 @@ def create_app(settings=None, adapters=None):
         result = {key: slot.status() for key, slot in slots.items()}
         for name in ('deepseek', 'gemini', 'chatgpt', 'qwen', 'kimi', 'perplexity', 'huggingchat'):
             key = name + '-web'
-            if key not in result:
-                result[key] = {'enabled': False, 'implemented': name in PROVIDERS, 'state': 'DISABLED' if name in PROVIDERS else 'NOT_IMPLEMENTED', 'working': False, 'free': False, 'verified': False, 'busy': False, 'queued': 0, 'last_error': None, 'last_success': None, 'last_check': None}
+            if key in result:
+                continue
+            state = 'DISABLED' if name in PROVIDERS else 'NOT_IMPLEMENTED'
+            result[key] = {'enabled': False, 'implemented': name in PROVIDERS,
+                           'state': state, 'status': state,
+                           'working': False, 'free': False, 'verified': False, 'busy': False,
+                           'queued': 0, 'queue_size': 0, 'completed': 0, 'last_error': None,
+                           'last_success': None, 'last_check': None,
+                           'freshness_seconds': cfg.health_ttl}
         return result
 
     @app.post('/v1/chat/completions', dependencies=[Depends(auth)])

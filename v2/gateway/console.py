@@ -14,7 +14,7 @@ HTML = """<!doctype html>
 <label><input id="skip" type="checkbox"> Skip busy providers</label>
 <label>Prompt <textarea id="prompt" rows="6"></textarea></label>
 <button id="send">Send request</button> <button id="clear">Clear output</button> <button id="copycurl">Copy curl (token placeholder)</button></section>
-<section><h2>Result</h2><p id="summary" role="status"></p><pre id="answer"></pre><button id="copy">Copy answer</button>
+<section><h2>Result</h2><p id="summary" role="status"></p><pre id="answer"></pre><button id="copy">Copy answer</button> <button id="copyresponse">Copy response JSON</button>
 <details><summary>Request JSON</summary><pre id="request"></pre></details>
 <details><summary>Response JSON</summary><pre id="response"></pre></details></section>
 </main></body></html>"""
@@ -59,7 +59,12 @@ async function refresh() {
         }
         if ([...el('model').options].some(o => o.value === previous)) el('model').value = previous;
         show('providers',JSON.stringify(states.data,null,2));
-        show('availability','Working: '+working.data.data.map(m=>m.id).join(', ')+' | Free: '+free.data.data.map(m=>m.id).join(', '));
+        const workingIds = working.data.data.map(m=>m.id);
+        const freeIds = free.data.data.map(m=>m.id);
+        const detail = Object.entries(states.data).map(([id,s]) =>
+            id+': '+(s.status ?? s.state)+' working='+s.working+' free='+s.free+' queue='+(s.queue_size ?? s.queued)+' last_error='+(s.last_error ?? 'none')
+        ).join(' | ');
+        show('availability','Working: '+workingIds.join(', ')+' | Free: '+freeIds.join(', ')+' | '+detail);
         show('status', models.data.data.length ? 'Catalog refreshed' : 'No enabled providers');
     } catch (e) { show('status',e.message); el('model').replaceChildren(); show('providers','Unavailable'); show('availability',''); }
     finally { el('refresh').disabled = false; sync(); }
@@ -89,7 +94,10 @@ async function send() {
     try {
         const {res,data,bytes} = await call('/v1/chat/completions',{method:'POST',body:JSON.stringify(request)});
         const routing = data.routing || data.error?.routing || {};
-        show('summary','HTTP '+res.status+' | '+((performance.now()-started)/1000).toFixed(2)+' s | '+bytes+' bytes | '+(data.model || routing.selected || 'no selected model')+' | '+(data.error?.code || 'ok'));
+        const attempts = Array.isArray(routing.attempts) && routing.attempts.length
+            ? routing.attempts.map(a => [a.model, a.code, a.submission].filter(Boolean).join(':')).join(', ')
+            : 'none';
+        show('summary','HTTP '+res.status+' | '+((performance.now()-started)/1000).toFixed(2)+' s | '+bytes+' bytes | '+(data.model || routing.selected || 'no selected model')+' | '+(data.error?.code || 'ok')+' | attempts: '+attempts);
         show('answer',res.ok ? data.choices?.[0]?.message?.content : (data.error?.message || 'Request failed')+' (submission: '+(data.error?.submission || 'unknown')+')');
         show('response',JSON.stringify(data,null,2));
     } catch(e) { show('summary','Network error: submission outcome may be unknown. Inspect before retrying. '+e.message); }
@@ -104,6 +112,11 @@ el('refresh').addEventListener('click',refresh);
 el('send').addEventListener('click',send);
 el('clear').addEventListener('click',()=>{lastRequest=null; for(const id of ['summary','answer','request','response'])show(id,'');});
 el('copy').addEventListener('click',()=>copy(el('answer').textContent));
+el('copyresponse').addEventListener('click',()=>{
+    const text = el('response').textContent;
+    if (!text) { show('status','No response to copy'); return; }
+    copy(text);
+});
 el('copycurl').addEventListener('click',()=>{
     try {
         const req=lastRequest || build();

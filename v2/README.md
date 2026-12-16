@@ -1,6 +1,6 @@
 # Browser AI Client 2.0.0 — Gateway
 
-Отдельный серверный компонент для существующей библиотеки browser-ai-client 0.11.0. Размещается в каталоге `v2/` исходного репозитория, не меняет старые Python API и тесты. Предварительная версия: 19 офлайн-тестов пройдены, реальные сайты и Docker ещё требуют проверки.
+Отдельный серверный компонент для существующей библиотеки browser-ai-client 0.11.0. Размещается в каталоге `v2/` исходного репозитория, не меняет старые Python API и тесты. Реализация v2.0.0: 75 офлайн-тестов пройдены на рабочей станции (Python 3.11.15, локальный Chromium, fake-провайдеры); реальные сайты, сборка/запуск Docker на целевом сервере и SSH-туннель ещё требуют отдельной приёмки.
 
 ## Архитектура
 
@@ -111,11 +111,13 @@ print(response.choices[0].message.content)
 | Метод | Путь | Назначение |
 | --- | --- | --- |
 | GET | /health | Liveness; без токена |
-| GET | /v1/models | Настроенные локальные модели |
-| POST | /v1/chat/completions | Текстовый запрос и полный ответ |
-| GET | /providers | Статус, очередь, последний код ошибки, счётчик |
+| GET | /v1/models | Настроенные локальные модели (каталог, не live-health) |
+| GET | /v1/models/available?mode=working\|free | Живой список working (READY/BUSY) или free (idle и reservable); требует токен |
+| POST | /v1/chat/completions | Текстовый запрос и полный ответ; поддержка `routing` и `model=auto` |
+| GET | /providers | Готовность/очередь/последняя безопасная ошибка, включая disabled и not-implemented диагностику; требует токен |
+| GET | /test | Встроенная Test Console (данные только через защищённый API) |
 
-Все endpoints кроме `/health` требуют `Authorization: Bearer ...`. Очередь: максимум один активный + `MAX_PENDING` ожидающих на провайдера; ожидание ограничено `QUEUE_TIMEOUT`. При `queue_full`/`queue_timeout` отправка не производилась. При `response_timeout`/`submission_unknown` ответ или отправка неизвестны; не повторять автоматически. При `AUTH_REQUIRED`, `CHALLENGE_REQUIRED`, `RATE_LIMITED`, `UI_CHANGED` и неоднозначных сбоях провайдер приостанавливается до ручной проверки и перезапуска шлюза. Статусы и очередь пока не переживают рестарт; повторять прерванные запросы автоматически нельзя. Никакого скрытого failover или платного API.
+Все API endpoints кроме `/health` требуют `Authorization: Bearer ...`; оболочка `/test` и её статические assets не содержат данных и получают их только через защищённые API-вызовы. Очередь: максимум один активный + `MAX_PENDING` ожидающих на провайдера; ожидание ограничено `QUEUE_TIMEOUT`. При `queue_full`/`queue_timeout` отправка не производилась. При `response_timeout`/`submission_unknown` ответ или отправка неизвестны; не повторять автоматически. При `AUTH_REQUIRED`, `CHALLENGE_REQUIRED`, `RATE_LIMITED`, `UI_CHANGED` и неоднозначных сбоях провайдер приостанавливается до ручной проверки и перезапуска шлюза. Статусы и очередь пока не переживают рестарт; повторять прерванные запросы автоматически нельзя. Никакого скрытого failover или платного API.
 
 ## 4. Безопасность и ограничения
 
@@ -141,7 +143,7 @@ sh -n entrypoint.sh
 
 ## 6. Mandatory acceptance requirements
 
-See [REQUIREMENTS.md](REQUIREMENTS.md) for cross-container access, Test Console, four routing strategies, working/free AI discovery and local workstation API access via opt-in SSH tunnel. FR-01 has an initial implementation but has not passed deployment acceptance; FR-02 through FR-05 are requirements pending implementation/validation. FR-06 reserves a transport-neutral extension point for a future workstation-hosted Qwen adapter; its implementation and connection are deferred. Existing endpoints and fixed-model behavior remain unchanged until implementation. Do not treat proposed endpoints or addresses as currently active.
+See [REQUIREMENTS.md](REQUIREMENTS.md) for cross-container access, Test Console, four routing strategies, working/free AI discovery and local workstation API access via opt-in SSH tunnel. FR-02–FR-05 implementations are present and verified offline on the workstation with deterministic fake providers and local Chromium; FR-01 cross-container and FR-05 workstation/tunnel deployment acceptance on the target VM are still pending. FR-06 reserves a transport-neutral extension point for a future workstation-hosted Qwen adapter; its implementation and connection are deferred. Do not treat target deployment or live-provider acceptance as passed.
 
 
 ## 7. Routing and availability (implementation checkpoint)
@@ -157,12 +159,12 @@ Include the usual messages array; OpenAI SDK callers pass routing via extra_body
 
 ## 8. Test Console and workstation access (implementation checkpoint)
 
-The /test page uses the same REST API; enter the bearer token manually and Refresh providers. Credentials remain in page memory. Choose strategy, model, order and prompt, then explicitly send. It is not a noVNC login screen.
+The /test page uses the same REST API; enter the bearer token manually and Refresh providers. Credentials remain in page memory only. Choose strategy, model, order and skip-busy, enter a prompt, then explicitly send. The page shows provider status, working/free lists, queue/last_error summary, routing attempts, HTTP status, elapsed time, response size, plain-text answer and raw JSON, and offers Copy answer, Copy response JSON and sanitized curl with `YOUR_GATEWAY_TOKEN`. It does not retry or auto-submit.
 
-On this target Docker 26.1.5, publishing a localhost port is not a sufficient isolation guarantee against same-L2 hosts. Prefer no port publication: obtain the current container private IPv4 address on the VM using authorized Docker access and inspect the ai-clients network. From Windows use SSH local forwarding to that private IP through bot-hosting:
+On this target Docker 26.1.5, publishing a localhost port is not a sufficient isolation guarantee against same-L2 hosts. Prefer no port publication: obtain the current container private IPv4 address on the VM using authorized Docker access and inspect the ai-clients network. From Windows use SSH local forwarding through the existing alias:
 
     ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8000:CONTAINER_PRIVATE_IP:8000 bot-hosting
 
-Substitute the real private IP, confirm reachability from the VM, and recreate the tunnel if IP changes. Do not configure a fixed IP or change SSH policies. Then open http://127.0.0.1:8000/test or use http://127.0.0.1:8000/v1 as AI_BASE_URL. Server containers continue using http://ai-gateway:8000/v1. The optional compose.dev-access.yaml loopback mapping is for environments where actual network isolation has been verified; do not enable it on the target until that is proven. All protected endpoints still require token.
+If local port 8000 is occupied, map another local port, e.g. `-L 127.0.0.1:18000:CONTAINER_PRIVATE_IP:8000`, and open `http://127.0.0.1:18000/test` or set `AI_BASE_URL=http://127.0.0.1:18000/v1`. Where actual host-loopback isolation has been verified, the loopback-only target may be used instead: `ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8000:127.0.0.1:8000 bot-hosting`. The optional `compose.dev-access.yaml` loopback mapping (Docker publishes `127.0.0.1:8000` only, never all interfaces) is for environments where that isolation is proven; do not enable it on the target until confirmed. Substitute the current private IP and recreate the tunnel if it changes. Do not configure a fixed IP or change SSH policies. Server containers continue using `http://ai-gateway:8000/v1`. All protected endpoints still require the bearer token, and SSH does not retry requests.
 
-No new source tests or deployment acceptance have been executed for this checkpoint; see STATUS.md.
+Local verification: 75 offline tests passed, including local Chromium E2E of /test against fake adapters (invalid token/model, empty catalog, routing controls, queue_full, timeout, malicious HTML rendering, no token in HTML). Target Docker build/run, cross-container client acceptance and SSH tunnel acceptance remain unverified; see STATUS.md.

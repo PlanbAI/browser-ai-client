@@ -30,9 +30,10 @@ class ProviderSlot:
             state = 'STALE'
         elif self.lock.locked() and working:
             state = 'BUSY'
-        return {'state': state, 'enabled': True, 'implemented': True, 'verified': working,
+        queued = max(0, self.pending - int(self.lock.locked()))
+        return {'state': state, 'status': state, 'enabled': True, 'implemented': True, 'verified': working,
                 'working': working, 'free': self.free(), 'busy': self.lock.locked(),
-                'queued': max(0, self.pending - int(self.lock.locked())),
+                'queued': queued, 'queue_size': queued,
                 'last_error': self.last_error, 'completed': self.completed,
                 'last_success': self.last_success, 'last_check': self.last_check,
                 'freshness_seconds': self.settings.health_ttl}
