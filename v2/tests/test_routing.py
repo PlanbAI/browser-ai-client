@@ -52,6 +52,20 @@ def test_safe_fallback():
         assert selected==B and len(meta['attempts'])==2
     asyncio.run(run())
 
+def test_capability_filter_excludes_unsupported_candidates():
+    async def run():
+        router, slots = setup()
+        slots[A].adapter.capabilities = frozenset()
+        slots[B].adapter.capabilities = frozenset({'images', 'files'})
+        selected, _, _ = await router.ask(
+            'auto',
+            Routing(strategy='priority', order=[A, B], require_capabilities=['images']),
+            'p', 'r',
+        )
+        assert selected == B
+        assert not slots[A].adapter.calls
+    asyncio.run(run())
+
 def test_unknown_no_replay():
     async def run():
         router,slots=setup(a=Fake(error=GatewayError('response_timeout','unknown',504)))

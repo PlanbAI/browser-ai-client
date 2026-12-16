@@ -45,7 +45,7 @@ class ProviderSlot:
                 'last_success': self.last_success, 'last_check': self.last_check,
                 'freshness_seconds': self.settings.health_ttl}
 
-    async def ask(self, prompt, *, deadline=None, total_deadline=None, require_working=False):
+    async def ask(self, prompt, *, deadline=None, total_deadline=None, require_working=False, attachments=()):
         if self.pending >= self.settings.max_pending + 1:
             raise GatewayError('queue_full', 'Provider queue full', 429, submission='not_submitted')
         self.pending += 1
@@ -71,7 +71,8 @@ class ProviderSlot:
             if budget <= 0 or (deadline is not None and asyncio.get_running_loop().time() >= deadline):
                 raise GatewayError('queue_timeout', 'Request expired before submission', submission='not_submitted')
             try:
-                answer = await asyncio.wait_for(self.adapter.ask(prompt), budget)
+                pending = self.adapter.ask(prompt, attachments=attachments) if attachments else self.adapter.ask(prompt)
+                answer = await asyncio.wait_for(pending, budget)
             except GatewayError as exc:
                 self.state, self.last_error = exc.code.upper(), exc.code
                 self.last_check = time.time()

@@ -8,6 +8,7 @@ class Routing(BaseModel):
     strategy: Literal['fixed', 'first_available', 'fallback', 'priority']
     order: list[str] | None = Field(default=None, max_length=50)
     skip_busy: bool = False
+    require_capabilities: list[Literal['images', 'files']] | None = Field(default=None, max_length=2)
 
 class Router:
     def __init__(self, slots, settings):
@@ -25,7 +26,7 @@ class Router:
     def notify(self):
         self.changed.set()
 
-    def plan(self, model, route):
+    def plan(self, model, route, required_capabilities=()):
         if route is None:
             route = Routing(strategy='fixed' if model != 'auto' else self.settings.default_strategy)
         strategy = route.strategy
@@ -38,6 +39,8 @@ class Router:
         if strategy == 'fixed':
             if route.order is not None or route.skip_busy:
                 raise GatewayError('invalid_routing', 'Fixed routing cannot use order or skip_busy', 400, submission='not_submitted')
+            if not set(required_capabilities).issubset(getattr(self.slots[model].adapter, 'capabilities', ())):
+                raise GatewayError('unsupported_capability', 'Selected provider does not declare the required capabilities', 400, submission='not_submitted')
             return route, [model]
         if strategy == 'fallback':
             order = list(route.order if route.order is not None else self.settings.fallback_order)
@@ -54,13 +57,19 @@ class Router:
             raise GatewayError('invalid_routing', 'First available already skips busy providers', 400, submission='not_submitted')
         if not order or len(set(order)) != len(order) or set(order) - self.slots.keys():
             raise GatewayError('invalid_routing', 'Order must contain distinct enabled models', 400, submission='not_submitted')
+        unsupported = [key for key in order if not set(required_capabilities).issubset(
+            getattr(self.slots[key].adapter, 'capabilities', ()))]
+        if unsupported:
+            order = [key for key in order if key not in unsupported]
+        if not order:
+            raise GatewayError('unsupported_capability', 'No routing candidate supports the required capabilities', 400, submission='not_submitted')
         return route, order
 
-    async def ask(self, model, route, prompt, request_id):
+    async def ask(self, model, route, prompt, request_id, attachments=()):
         meta = {'strategy': route.strategy if route is not None else ('fixed' if model != 'auto' else self.settings.default_strategy),
                 'request_id': request_id, 'attempts': [], 'selected': None}
         try:
-            route, order = self.plan(model, route)
+            route, order = self.plan(model, route, list(getattr(route, 'require_capabilities', None) or ()))
         except GatewayError as exc:
             exc.routing = meta
             raise
@@ -109,7 +118,7 @@ class Router:
                 meta['selected'] = key
                 remaining.remove(key)
                 try:
-                    answer = await self.slots[key].ask(prompt, deadline=deadline, total_deadline=total_deadline)
+                    answer = await self.slots[key].ask(prompt, deadline=deadline, total_deadline=total_deadline, attachments=attachments)
                 except GatewayError as exc:
                     meta['attempts'].append({'model': key, 'code': exc.code, 'submission': exc.submission})
                     if route.strategy == 'fixed' or exc.submission != 'not_submitted' or not remaining:

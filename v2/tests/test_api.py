@@ -15,7 +15,8 @@ class Fake:
         self.fail = fail
         self.prompts = []
         self.active = self.peak = 0
-    async def ask(self, prompt):
+        self.capabilities = frozenset({'images', 'files'})
+    async def ask(self, prompt, attachments=()):
         self.prompts.append(prompt)
         self.active += 1
         self.peak = max(self.peak, self.active)
@@ -55,6 +56,29 @@ def test_completion(api):
     assert r.status_code == 200, r.text
     assert r.json()['choices'][0]['message']['content'] == 'answer'
     assert f.prompts == ['hello']
+
+def test_image_attachment_and_capability_routing(api):
+    c, f = api
+    r = c.post('/v1/chat/completions', headers=HEADERS, json={
+        'model': 'deepseek-web',
+        'messages': [{'role': 'user', 'content': [
+            {'type': 'text', 'text': 'describe'},
+            {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,aGVsbG8='}},
+        ]}],
+    })
+    assert r.status_code == 200, r.text
+    assert f.prompts == ['describe']
+
+def test_required_capability_rejects_unsupported_model(api):
+    c, f = api
+    f.capabilities = frozenset()
+    r = c.post('/v1/chat/completions', headers=HEADERS, json={
+        'model': 'deepseek-web', 'routing': {'strategy': 'fixed', 'require_capabilities': ['files']},
+        'messages': [{'role': 'user', 'content': 'hello'}],
+    })
+    assert r.status_code == 400
+    assert r.json()['error']['code'] == 'unsupported_capability'
+    assert f.prompts == []
 
 def test_history(api):
     c, f = api

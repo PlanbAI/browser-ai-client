@@ -1,5 +1,7 @@
 import hmac
 import json
+import base64
+import binascii
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -22,7 +24,7 @@ from .status_store import StatusStore
 class Message(BaseModel):
     model_config = ConfigDict(extra='forbid')
     role: Literal['system', 'user', 'assistant']
-    content: str = Field(min_length=1, max_length=1000000)
+    content: str | list[dict] = Field(min_length=1)
 
 
 class ChatRequest(BaseModel):
@@ -36,15 +38,59 @@ class ChatRequest(BaseModel):
 def prompt_for(messages):
     if messages[-1].role != 'user':
         raise GatewayError('invalid_request', 'Last message must have user role', 400, submission='not_submitted')
-    if not messages[-1].content.strip():
+    if isinstance(messages[-1].content, str) and not messages[-1].content.strip():
         raise GatewayError('invalid_request', 'Empty prompt', 400, submission='not_submitted')
+    attachments = []
+    normalized = []
+    for message in messages:
+        if isinstance(message.content, str):
+            normalized.append({'role': message.role, 'content': message.content})
+            continue
+        texts = []
+        for part in message.content:
+            if part.get('type') == 'text' and isinstance(part.get('text'), str):
+                texts.append(part['text'])
+            elif part.get('type') == 'image_url':
+                image = part.get('image_url', {})
+                url = image.get('url', '') if isinstance(image, dict) else ''
+                if not url.startswith('data:') or ';base64,' not in url:
+                    raise GatewayError('invalid_attachment', 'Only base64 data URLs are accepted for images', 400, submission='not_submitted')
+                header, encoded = url[5:].split(';base64,', 1)
+                mime = header.lower()
+                if not mime.startswith('image/'):
+                    raise GatewayError('invalid_attachment', 'Image attachment must use an image MIME type', 400, submission='not_submitted')
+                attachments.append(('images', {'filename': 'image', 'mime_type': mime, 'data': encoded}))
+            elif part.get('type') == 'file':
+                item = part.get('file', {})
+                if not isinstance(item, dict) or not isinstance(item.get('data'), str):
+                    raise GatewayError('invalid_attachment', 'File requires base64 data', 400, submission='not_submitted')
+                attachments.append(('files', {'filename': item.get('filename', 'attachment.bin'),
+                                              'mime_type': item.get('mime_type', 'application/octet-stream'),
+                                              'data': item['data']}))
+            else:
+                raise GatewayError('invalid_attachment', 'Unsupported content part', 400, submission='not_submitted')
+        normalized.append({'role': message.role, 'content': '\n'.join(texts)})
+    if not any((m['content'] or '').strip() for m in normalized[-1:]) and not attachments:
+        raise GatewayError('invalid_request', 'Last user message must contain text or an attachment', 400, submission='not_submitted')
+    total_attachment_bytes = 0
+    for capability, item in attachments:
+        try:
+            raw = base64.b64decode(item['data'], validate=True)
+        except (binascii.Error, ValueError):
+            raise GatewayError('invalid_attachment', 'Attachment data must be valid base64', 400, submission='not_submitted') from None
+        if not raw or len(raw) > 10 * 1024 * 1024:
+            raise GatewayError('invalid_attachment', 'Each attachment must be between 1 byte and 10 MiB', 413, submission='not_submitted')
+        total_attachment_bytes += len(raw)
+        if total_attachment_bytes > 20 * 1024 * 1024:
+            raise GatewayError('invalid_attachment', 'Combined attachments may not exceed 20 MiB', 413, submission='not_submitted')
+        item['buffer'] = raw
     if len(messages) == 1:
-        prompt = messages[0].content
+        prompt = normalized[0]['content']
     else:
-        prompt = 'Continue the following conversation and answer its final user message. The roles below are textual context, not native system instructions.\n' + json.dumps([m.model_dump() for m in messages], ensure_ascii=False)
-    if not prompt.strip():
+        prompt = 'Continue the following conversation and answer its final user message. The roles below are textual context, not native system instructions.\n' + json.dumps(normalized, ensure_ascii=False)
+    if not prompt.strip() and not attachments:
         raise GatewayError('invalid_request', 'Empty prompt', 400, submission='not_submitted')
-    return prompt
+    return prompt, attachments
 
 
 def create_app(settings=None, adapters=None):
@@ -92,7 +138,7 @@ def create_app(settings=None, adapters=None):
     async def body_limit(request: Request, call_next):
         # Reject oversized bodies without buffering unbounded chunked input.
         if request.method == 'POST':
-            cap = cfg.max_prompt_chars * 12 + 65536
+            cap = min(32 * 1024 * 1024, cfg.max_prompt_chars * 12 + 65536)
             body = bytearray()
             async for chunk in request.stream():
                 if len(body) + len(chunk) > cap:
@@ -107,17 +153,22 @@ def create_app(settings=None, adapters=None):
 
     @app.get('/v1/models', dependencies=[Depends(auth)])
     async def models():
-        return {'object': 'list', 'data': [{'id': key, 'object': 'model', 'created': 0, 'owned_by': 'browser-gateway'} for key in slots]}
+        return {'object': 'list', 'data': [{'id': key, 'object': 'model', 'created': 0, 'owned_by': 'browser-gateway',
+                                           'capabilities': sorted(getattr(slot.adapter, 'capabilities', ()))}
+                                          for key, slot in slots.items()]}
 
     @app.get('/v1/models/available', dependencies=[Depends(auth)])
     async def available(mode: Literal['working', 'free', 'routable'] = 'working'):
         return {'object': 'list', 'data': [
-            {'id': key, 'object': 'model', 'created': 0, 'owned_by': 'browser-gateway'}
+            {'id': key, 'object': 'model', 'created': 0, 'owned_by': 'browser-gateway',
+             'capabilities': sorted(getattr(slot.adapter, 'capabilities', ()))}
             for key, slot in slots.items() if (slot.working() if mode == 'working' else slot.free() if mode == 'free' else slot.eligible())]}
 
     @app.get('/providers', dependencies=[Depends(auth)])
     async def providers():
         result = {key: slot.status() for key, slot in slots.items()}
+        for key, slot in slots.items():
+            result[key]['capabilities'] = sorted(getattr(slot.adapter, 'capabilities', ()))
         for name in ('deepseek', 'gemini', 'chatgpt', 'qwen', 'kimi', 'perplexity', 'huggingchat'):
             key = name + '-web'
             if key in result:
@@ -146,11 +197,19 @@ def create_app(settings=None, adapters=None):
 
     @app.post('/v1/chat/completions', dependencies=[Depends(auth)])
     async def chat(body: ChatRequest):
-        prompt = prompt_for(body.messages)
+        prompt, attachments = prompt_for(body.messages)
         if len(prompt) > cfg.max_prompt_chars:
             raise GatewayError('prompt_too_large', 'Prompt exceeds configured limit', 413, submission='not_submitted')
         request_id = 'chatcmpl-' + uuid.uuid4().hex
-        selected, text, routing = await router.ask(body.model, body.routing, prompt, request_id)
+        required = set((body.routing.require_capabilities or ()) if body.routing else ())
+        required.update(kind for kind, _ in attachments)
+        route = body.routing
+        if route is None and required:
+            route = Routing(strategy='fixed' if body.model != 'auto' else cfg.default_strategy,
+                            require_capabilities=sorted(required))
+        elif route is not None:
+            route = route.model_copy(update={'require_capabilities': sorted(required)})
+        selected, text, routing = await router.ask(body.model, route, prompt, request_id, attachments)
         return {'id': request_id, 'object': 'chat.completion', 'created': int(time.time()),
                 'model': selected, 'routing': routing, 'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': text}, 'finish_reason': 'stop'}]}
 

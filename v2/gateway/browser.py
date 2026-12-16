@@ -74,6 +74,7 @@ async def wait_response(page, provider, timeout, *, done_at_start=False):
 class BrowserAdapter:
     def __init__(self, name, provider: Provider, settings):
         self.name, self.provider, self.settings = name, provider, settings
+        self.capabilities = provider.capabilities
         self.context = self.playwright = None
 
     async def start(self):
@@ -106,7 +107,7 @@ class BrowserAdapter:
             if pw:
                 await pw.stop()
 
-    async def ask(self, prompt):
+    async def ask(self, prompt, attachments=()):
         page = None
         attempted = False
         try:
@@ -136,6 +137,21 @@ class BrowserAdapter:
             if existing.strip():
                 raise GatewayError('ui_changed', 'Composer already contains text')
             await composer.fill(prompt)
+            for attachment in attachments:
+                upload = None
+                for selector in self.provider.file_input:
+                    candidate = page.locator(selector)
+                    if await candidate.count():
+                        upload = candidate.first
+                        break
+                if upload is None:
+                    raise GatewayError('ui_changed', 'Provider file upload control was not found')
+                await upload.set_input_files({
+                    'name': attachment['filename'],
+                    'mimeType': attachment['mime_type'],
+                    'buffer': attachment['buffer'],
+                })
+                await check_page(page, self.provider)
             await check_page(page, self.provider)
             done_at_start = await visible(page, self.provider.done) is not None
             attempted = True

@@ -12,6 +12,8 @@ class Provider:
     stop: tuple[str, ...]
     done: tuple[str, ...]
     send: tuple[str, ...] = ()
+    file_input: tuple[str, ...] = ('input[type="file"]',)
+    capabilities: frozenset[str] = frozenset()
 
 
 PROVIDERS = {
@@ -25,6 +27,7 @@ PROVIDERS = {
          '[data-testid="conversation-turn-assistant"] button[aria-label*="Copy" i]',
          '[data-message-role="assistant"][data-message-complete] [data-assistant-message-actions] button[data-copy-message]'),
         ('button[data-testid="send-button"]', 'button[aria-label*="Send" i]'),
+        capabilities=frozenset({'images', 'files'}),
     ),
     'deepseek': Provider(
         'https://chat.deepseek.com/',
@@ -41,6 +44,7 @@ PROVIDERS = {
         ('button[aria-label*="Stop" i]', 'button[title*="Stop" i]'),
         ('button[aria-label*="Copy" i]', 'button[aria-label*="Good response" i]'),
         ('button[aria-label*="Send message" i]', 'button[aria-label="Send"]'),
+        capabilities=frozenset({'images', 'files'}),
     ),
     'perplexity': Provider(
         'https://www.perplexity.ai/',

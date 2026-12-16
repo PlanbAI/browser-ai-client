@@ -1,6 +1,6 @@
 # OpenCode instructions: Browser AI Gateway
 
-Use this gateway for text-only chat completions from applications or OpenCode tools. It is an OpenAI-compatible **subset**, backed by web browser sessions. It is not the official API for any provider.
+Use this gateway for chat completions from applications or OpenCode tools. It is an OpenAI-compatible **subset**, backed by web browser sessions. It is not the official API for any provider.
 
 ## Connection
 
@@ -65,8 +65,11 @@ Set `AI_BASE_URL` to the complete `/v1` URL, e.g. `http://ai-gateway:8000/v1`; d
 - `messages`: 1–100 `{role, content}` objects. Roles: `system`, `user`, `assistant`; last message must be a non-empty user message.
 - optional `stream: false`.
 - optional `routing` object (see below).
+- `content` may be a string or a list of text/image/file parts. Images use OpenAI's `image_url` part with a base64 data URL. Files use `{ "type":"file", "file":{"filename":"report.pdf","mime_type":"application/pdf","data":"<base64>"}}`.
 
 Maximum prompt size defaults to 32,000 characters; operators may configure up to 1,000,000. Context is serialized to text for the site, not sent as native multi-turn API roles. Web pages may retain prompts and conversation content.
+
+Each attachment is limited to 10 MiB and combined attachments to 20 MiB. Current declared upload capability is `images` and `files` for `chatgpt-web` and `gemini-web`; DeepSeek and Perplexity are not declared upload-capable. This is a conservative adapter declaration, **not live verification**: provider UI changes may prevent upload.
 
 ## Models and availability
 
@@ -92,11 +95,19 @@ Pass routing as JSON `routing` in raw HTTP or via `extra_body` in the OpenAI SDK
 - Ordered priority: `model="auto", routing={"strategy":"priority","order":["chatgpt-web","gemini-web"],"skip_busy":true}`.
 - Explicit safe fallback: `model="deepseek-web", routing={"strategy":"fallback","order":["chatgpt-web"]}`.
 
+Add `"require_capabilities":["images"]`, `["files"]`, or both to the routing object. Every eligible candidate is filtered to providers declaring all requested capabilities. For example:
+
+```json
+{"model":"auto","routing":{"strategy":"priority","order":["gemini-web","chatgpt-web"],"require_capabilities":["images","files"]},"messages":[{"role":"user","content":[{"type":"text","text":"Summarize this document"},{"type":"file","file":{"filename":"report.pdf","mime_type":"application/pdf","data":"<base64>"}}]}]}
+```
+
+An attachment automatically requires its corresponding capability even if the caller omits `require_capabilities`. A fixed request to a provider without that capability, or an automatic strategy with no capable candidates, is rejected before submission.
+
 Safe fallback occurs only when an attempt definitively failed **before submission**. The gateway never automatically retries or switches providers after an uncertain submission or response timeout. A provider returning HTTP 200 is not necessarily genuine model output: the site's sign-in page/message can still indicate no usable access.
 
 ## Limitations
 
-- Text only; no streaming, images, files, tools/function calling, native provider sessions, durable request queue, or exactly-once delivery.
+- No streaming, tools/function calling, native provider sessions, durable request queue, or exactly-once delivery. Images and files are uploaded only through browser UI controls for providers declared as capable; formats/limits still depend on the target site.
 - Do not send `temperature`, `max_tokens`, `tools`, `tool_choice`, `stream=true`, or unsupported OpenAI fields. Do not assume the provider alias names the upstream model/version.
 - Queue defaults: one active request per provider plus up to four pending; queue wait defaults to 60s, completion timeout to 180s. A client timeout should exceed 270s; set SDK retries to zero.
 - Browser UI/selectors, site policies, access and anonymous-use limits can change. Web automation may not be permitted by every provider; check current terms. Do not bypass CAPTCHAs, Cloudflare, login requirements, rate limits, or other controls.

@@ -13,7 +13,10 @@ HTML = """<!doctype html>
 <label>Model <select id="model"></select></label>
 <label>Ordered model IDs (comma-separated, alternatives only for fallback) <input id="order" placeholder="deepseek-web,gemini-web"></label>
 <label><input id="skip" type="checkbox"> Skip busy providers</label>
+<label><input id="requireimages" type="checkbox"> Require image upload support</label>
+<label><input id="requirefiles" type="checkbox"> Require file upload support</label>
 <label>Prompt <textarea id="prompt" rows="6"></textarea></label>
+<label>Images and files <input id="attachments" type="file" multiple></label>
 <button id="send">Send request</button> <button id="clear">Clear output</button> <button id="copycurl">Copy curl (token placeholder)</button></section>
 <section><h2>Result</h2><p id="summary" role="status"></p><pre id="answer"></pre><button id="copy">Copy answer</button> <button id="copyresponse">Copy response JSON</button>
 <details><summary>Request JSON</summary><pre id="request"></pre></details>
@@ -70,23 +73,43 @@ async function refresh() {
     } catch (e) { show('status',e.message); el('model').replaceChildren(); show('providers','Unavailable'); show('availability',''); }
     finally { el('refresh').disabled = false; sync(); }
 }
-function build() {
+function readDataURL(file) {
+    return new Promise((resolve,reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(Error('Could not read attachment'));
+        reader.readAsDataURL(file);
+    });
+}
+async function build() {
     const strategy = el('strategy').value;
     const auto = strategy === 'first_available' || strategy === 'priority';
     const model = auto ? 'auto' : el('model').value;
-    if (!model || !el('prompt').value.trim()) throw Error('Select a model and enter a prompt');
+    const files = [...el('attachments').files];
+    if (!model || (!el('prompt').value.trim() && !files.length)) throw Error('Select a model and enter a prompt or attachment');
     const routing = {strategy};
     if (strategy !== 'fixed') {
         const order = el('order').value.split(',').map(s=>s.trim()).filter(Boolean);
         if (order.length) routing.order = order;
         if (strategy !== 'first_available') routing.skip_busy = el('skip').checked;
     }
-    return {model, messages:[{role:'user',content:el('prompt').value}], routing};
+    const required = [];
+    if (el('requireimages').checked || files.some(f=>f.type.startsWith('image/'))) required.push('images');
+    if (el('requirefiles').checked || files.some(f=>!f.type.startsWith('image/'))) required.push('files');
+    if (required.length) routing.require_capabilities = [...new Set(required)];
+    const content = [];
+    if (el('prompt').value) content.push({type:'text',text:el('prompt').value});
+    for (const file of files) {
+        const data = await readDataURL(file);
+        if (file.type.startsWith('image/')) content.push({type:'image_url',image_url:{url:data}});
+        else content.push({type:'file',file:{filename:file.name,mime_type:file.type || 'application/octet-stream',data:data.split(',')[1]}});
+    }
+    return {model, messages:[{role:'user',content}], routing};
 }
 async function send() {
     if (pending) return;
     let request;
-    try { request = build(); } catch(e) { show('summary',e.message); return; }
+    try { request = await build(); } catch(e) { show('summary',e.message); return; }
     pending = true; el('send').disabled = true; el('clear').disabled = true;
     lastRequest = request;
     show('request',JSON.stringify(request,null,2)); show('response',''); show('answer','');
@@ -119,9 +142,9 @@ el('copyresponse').addEventListener('click',()=>{
     if (!text) { show('status','No response to copy'); return; }
     copy(text);
 });
-el('copycurl').addEventListener('click',()=>{
+el('copycurl').addEventListener('click',async ()=>{
     try {
-        const req=lastRequest || build();
+        const req=lastRequest || await build();
         const q=s=>"'"+s.replace(/'/g,"'\\''")+"'";
         copy('curl '+q(location.origin+'/v1/chat/completions')+' -H '+q('Authorization: Bearer YOUR_GATEWAY_TOKEN')+' -H '+q('Content-Type: application/json')+' --data-binary '+q(JSON.stringify(req)));
     } catch(e){show('status',e.message);}
