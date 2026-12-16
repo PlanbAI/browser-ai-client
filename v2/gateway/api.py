@@ -34,13 +34,13 @@ class ChatRequest(BaseModel):
 
 def prompt_for(messages):
     if messages[-1].role != 'user':
-        raise GatewayError('invalid_request', 'Last message must have user role', 400)
+        raise GatewayError('invalid_request', 'Last message must have user role', 400, submission='not_submitted')
     if len(messages) == 1:
         prompt = messages[0].content
     else:
         prompt = 'Continue the following conversation and answer its final user message. The roles below are textual context, not native system instructions.\n' + json.dumps([m.model_dump() for m in messages], ensure_ascii=False)
     if not prompt.strip():
-        raise GatewayError('invalid_request', 'Empty prompt', 400)
+        raise GatewayError('invalid_request', 'Empty prompt', 400, submission='not_submitted')
     return prompt
 
 
@@ -69,7 +69,7 @@ def create_app(settings=None, adapters=None):
 
     async def auth(authorization: str = Header(default='')):
         if not hmac.compare_digest(authorization.encode(), ('Bearer ' + cfg.token).encode()):
-            raise GatewayError('unauthorized', 'Invalid bearer token', 401)
+            raise GatewayError('unauthorized', 'Invalid bearer token', 401, submission='not_submitted')
 
     @app.exception_handler(GatewayError)
     async def handle_error(request, exc):
@@ -79,7 +79,7 @@ def create_app(settings=None, adapters=None):
 
     @app.exception_handler(RequestValidationError)
     async def handle_validation(request, exc):
-        return JSONResponse(status_code=400, content={'error': {'message': 'Invalid or unsupported request fields', 'type': 'invalid_request_error', 'code': 'invalid_request'}})
+        return JSONResponse(status_code=400, content={'error': {'message': 'Invalid or unsupported request fields', 'type': 'invalid_request_error', 'code': 'invalid_request', 'submission': 'not_submitted'}})
 
     @app.middleware('http')
     async def body_limit(request: Request, call_next):
@@ -89,7 +89,7 @@ def create_app(settings=None, adapters=None):
             body = bytearray()
             async for chunk in request.stream():
                 if len(body) + len(chunk) > cap:
-                    return JSONResponse(status_code=413, content={'error': {'code': 'body_too_large', 'message': 'Request body too large'}})
+                    return JSONResponse(status_code=413, content={'error': {'code': 'body_too_large', 'message': 'Request body too large', 'submission': 'not_submitted'}})
                 body.extend(chunk)
             request._body = bytes(body)
         return await call_next(request)
@@ -121,7 +121,7 @@ def create_app(settings=None, adapters=None):
     async def chat(body: ChatRequest):
         prompt = prompt_for(body.messages)
         if len(prompt) > cfg.max_prompt_chars:
-            raise GatewayError('prompt_too_large', 'Prompt exceeds configured limit', 413)
+            raise GatewayError('prompt_too_large', 'Prompt exceeds configured limit', 413, submission='not_submitted')
         request_id = 'chatcmpl-' + uuid.uuid4().hex
         selected, text, routing = await router.ask(body.model, body.routing, prompt, request_id)
         return {'id': request_id, 'object': 'chat.completion', 'created': int(time.time()),

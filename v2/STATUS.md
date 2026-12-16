@@ -41,3 +41,9 @@ Branch v2.0 created successfully after permissions were restored. Import targets
 - Added deterministic routing/discovery/console source tests. No execution environment or target SSH access used in this checkpoint; test results NOT verified. Earlier 19-pass result is historical and not valid for current HEAD.
 - Remaining: run pytest and actual browser console E2E; verify shared deadlines, queue saturation/fairness, explicit validation/recovery and read-only health refresh, provider capability metadata, routing configuration and failure edge cases. Verify Docker dependency availability, build and resource headroom, real cross-container and workstation acceptance. Do not claim FR-01–05 accepted yet. FR-06 remains deferred.
 - No VM, Docker privileges, existing local checkout or Qwen changes.
+
+
+## Routing hardening checkpoint — 2026-12-16
+- Reviewed HEAD 134af80. Added explicit no-provider response for empty catalog, unavailable candidate diagnostics, shared absolute execution budget plus queue deadline, and pre-submission certainty for validation/auth errors. Added five regression cases covering empty catalog, all-busy wake-up, fixed queue timeout, strict priority and unavailable preferred fallback.
+- Verification: GitHub connector read/write available; attempted local git ls-remote failed with "Could not resolve host: github.com". Cannot obtain exact current checkout in local execution environment via git; new tests not executed. No claim of passing tests or deployment. Next: run exact HEAD in an isolated checkout on workstation (or CI), then address readiness checks and console E2E; keep server preflight gate.
+- No VM or Qwen changes.

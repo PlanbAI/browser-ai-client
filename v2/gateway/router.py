@@ -44,6 +44,10 @@ class Router:
             order = list(route.order if route.order is not None else self.settings.default_order)
         else:
             order = list(route.order if route.order is not None else self.settings.default_order or self.slots)
+        if not order and route.strategy == 'first_available' and route.order is None:
+            raise GatewayError('no_available_provider', 'No enabled providers', submission='not_submitted')
+        if strategy == 'first_available' and route.skip_busy:
+            raise GatewayError('invalid_routing', 'First available already skips busy providers', 400, submission='not_submitted')
         if not order or len(set(order)) != len(order) or set(order) - self.slots.keys():
             raise GatewayError('invalid_routing', 'Order must contain distinct enabled models', 400, submission='not_submitted')
         return route, order
@@ -53,6 +57,7 @@ class Router:
         meta = {'strategy': route.strategy, 'request_id': request_id, 'attempts': [], 'selected': None}
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.settings.queue_timeout
+        total_deadline = deadline + self.settings.response_timeout + 90
         remaining = list(order)
         def fail(exc):
             exc.routing = meta
@@ -67,6 +72,10 @@ class Router:
                     eligible = remaining
                 else:
                     eligible = [k for k in remaining if self.slots[k].working()]
+                    for key in list(remaining):
+                        if key not in eligible:
+                            meta['attempts'].append({'model': key, 'code': 'provider_unavailable', 'submission': 'not_submitted'})
+                            remaining.remove(key)
                 if not eligible:
                     raise fail(GatewayError('no_available_provider', 'No verified working candidate', submission='not_submitted'))
                 if route.strategy == 'first_available' or route.skip_busy:
@@ -90,7 +99,7 @@ class Router:
                 meta['selected'] = key
                 remaining.remove(key)
                 try:
-                    answer = await self.slots[key].ask(prompt, deadline=deadline, require_working=route.strategy != 'fixed')
+                    answer = await self.slots[key].ask(prompt, deadline=deadline, total_deadline=total_deadline, require_working=route.strategy != 'fixed')
                 except GatewayError as exc:
                     meta['attempts'].append({'model': key, 'code': exc.code, 'submission': exc.submission})
                     if route.strategy == 'fixed' or exc.submission != 'not_submitted' or not remaining:

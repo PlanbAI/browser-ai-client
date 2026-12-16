@@ -115,3 +115,68 @@ def test_discovery_and_console():
         assert "frame-ancestors 'none'" in html.headers['content-security-policy']
         script=c.get('/test/app.js').text
         assert 'textContent' in script and 'localStorage' not in script
+
+
+def test_empty_catalog_auto():
+    with TestClient(create_app(Settings(TOKEN),{})) as c:
+        r=c.post('/v1/chat/completions',headers=H,json={'model':'auto','messages':[{'role':'user','content':'hello'}]})
+        assert r.status_code==503
+        assert r.json()['error']['code']=='no_available_provider'
+
+def test_busy_wait_and_release():
+    async def run():
+        router,slots=setup(queue_timeout=.5)
+        for slot in slots.values():
+            await slot.lock.acquire()
+            slot.pending=1
+        async def release():
+            await asyncio.sleep(.03)
+            slots[B].pending=0
+            slots[B].lock.release()
+            router.notify()
+        try:
+            result,_=await asyncio.gather(router.ask('auto',None,'p','r'),release())
+            assert result[0]==B
+        finally:
+            slots[A].pending=0
+            slots[A].lock.release()
+    asyncio.run(run())
+
+def test_queue_deadline_no_submission():
+    async def run():
+        router,slots=setup(queue_timeout=.02)
+        await slots[A].lock.acquire()
+        slots[A].pending=1
+        try:
+            with pytest.raises(GatewayError) as err:
+                await router.ask(A,None,'p','r')
+            assert err.value.code=='queue_timeout'
+            assert err.value.submission=='not_submitted'
+            assert not slots[A].adapter.calls
+        finally:
+            slots[A].pending=0
+            slots[A].lock.release()
+    asyncio.run(run())
+
+def test_priority_waits_for_preferred():
+    async def run():
+        router,slots=setup(queue_timeout=.5)
+        await slots[A].lock.acquire()
+        slots[A].pending=1
+        async def release():
+            await asyncio.sleep(.03)
+            slots[A].pending-=1
+            slots[A].lock.release()
+            router.notify()
+        result,_=await asyncio.gather(router.ask('auto',Routing(strategy='priority',order=[A,B]),'p','r'),release())
+        assert result[0]==A and not slots[B].adapter.calls
+    asyncio.run(run())
+
+def test_fallback_skips_unavailable_with_metadata():
+    async def run():
+        router,slots=setup()
+        slots[A].state='AUTH_REQUIRED'
+        key,_,meta=await router.ask(A,Routing(strategy='fallback',order=[B]),'p','r')
+        assert key==B and not slots[A].adapter.calls
+        assert meta['attempts'][0]=={'model':A,'code':'provider_unavailable','submission':'not_submitted'}
+    asyncio.run(run())
