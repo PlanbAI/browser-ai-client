@@ -14,6 +14,7 @@ from .providers import PROVIDERS
 from .settings import Settings
 from .errors import GatewayError
 from .service import ProviderSlot
+from .router import Router, Routing
 
 
 class Message(BaseModel):
@@ -27,6 +28,7 @@ class ChatRequest(BaseModel):
     model: str
     messages: list[Message] = Field(min_length=1, max_length=100)
     stream: Literal[False] = False
+    routing: Routing | None = None
 
 
 def prompt_for(messages):
@@ -47,6 +49,8 @@ def create_app(settings=None, adapters=None):
         raise RuntimeError('Unknown ENABLED_WEB_PROVIDERS value')
     adapters = adapters if adapters is not None else {name: BrowserAdapter(name, PROVIDERS[name], cfg) for name in cfg.providers}
     slots = {name + '-web': ProviderSlot(adapter, cfg) for name, adapter in adapters.items()}
+
+    router = Router(slots, cfg)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -70,7 +74,7 @@ def create_app(settings=None, adapters=None):
     async def handle_error(request, exc):
         headers = {'WWW-Authenticate': 'Bearer'} if exc.status == 401 else None
         return JSONResponse(status_code=exc.status, headers=headers,
-                            content={'error': {'message': str(exc), 'type': 'gateway_error', 'code': exc.code}})
+                            content={'error': {'message': str(exc), 'type': 'gateway_error', 'code': exc.code, 'submission': exc.submission, 'routing': exc.routing}})
 
     @app.exception_handler(RequestValidationError)
     async def handle_validation(request, exc):
@@ -97,19 +101,29 @@ def create_app(settings=None, adapters=None):
     async def models():
         return {'object': 'list', 'data': [{'id': key, 'object': 'model', 'created': 0, 'owned_by': 'browser-gateway'} for key in slots]}
 
+    @app.get('/v1/models/available', dependencies=[Depends(auth)])
+    async def available(mode: Literal['working', 'free'] = 'working'):
+        return {'object': 'list', 'data': [
+            {'id': key, 'object': 'model', 'created': 0, 'owned_by': 'browser-gateway'}
+            for key, slot in slots.items() if (slot.working() if mode == 'working' else slot.free())]}
+
     @app.get('/providers', dependencies=[Depends(auth)])
     async def providers():
-        return {key: slot.status() for key, slot in slots.items()}
+        result = {key: slot.status() for key, slot in slots.items()}
+        for name in ('deepseek', 'gemini', 'chatgpt', 'qwen', 'kimi', 'perplexity', 'huggingchat'):
+            key = name + '-web'
+            if key not in result:
+                result[key] = {'enabled': False, 'implemented': name in PROVIDERS, 'state': 'DISABLED' if name in PROVIDERS else 'NOT_IMPLEMENTED', 'working': False, 'free': False, 'verified': False, 'busy': False, 'queued': 0, 'last_error': None, 'last_success': None, 'last_check': None}
+        return result
 
     @app.post('/v1/chat/completions', dependencies=[Depends(auth)])
     async def chat(body: ChatRequest):
-        if body.model not in slots:
-            raise GatewayError('model_not_found', 'Model is not enabled', 404)
         prompt = prompt_for(body.messages)
         if len(prompt) > cfg.max_prompt_chars:
             raise GatewayError('prompt_too_large', 'Prompt exceeds configured limit', 413)
-        text = await slots[body.model].ask(prompt)
-        return {'id': 'chatcmpl-' + uuid.uuid4().hex, 'object': 'chat.completion', 'created': int(time.time()),
-                'model': body.model, 'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': text}, 'finish_reason': 'stop'}]}
+        request_id = 'chatcmpl-' + uuid.uuid4().hex
+        selected, text, routing = await router.ask(body.model, body.routing, prompt, request_id)
+        return {'id': request_id, 'object': 'chat.completion', 'created': int(time.time()),
+                'model': selected, 'routing': routing, 'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': text}, 'finish_reason': 'stop'}]}
 
     return app

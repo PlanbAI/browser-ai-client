@@ -13,6 +13,10 @@ class Settings:
     max_pending: int = 4
     max_prompt_chars: int = 32000
     sandbox: bool = False
+    health_ttl: float = 3600
+    default_strategy: str = 'first_available'
+    default_order: tuple[str, ...] = ()
+    fallback_order: tuple[str, ...] = ()
 
     @classmethod
     def load(cls):
@@ -26,7 +30,13 @@ class Settings:
                      queue_timeout=float(os.getenv('QUEUE_TIMEOUT', '60')),
                      max_pending=int(os.getenv('MAX_PENDING', '4')),
                      max_prompt_chars=int(os.getenv('MAX_PROMPT_CHARS', '32000')),
-                     sandbox=os.getenv('CHROMIUM_SANDBOX', '0') == '1')
+                     sandbox=os.getenv('CHROMIUM_SANDBOX', '0') == '1',
+                     health_ttl=float(os.getenv('HEALTH_TTL', '3600')),
+                     default_strategy=os.getenv('DEFAULT_STRATEGY', 'first_available'),
+                     default_order=tuple(x.strip() for x in os.getenv('DEFAULT_ORDER', '').split(',') if x.strip()),
+                     fallback_order=tuple(x.strip() for x in os.getenv('FALLBACK_ORDER', '').split(',') if x.strip()))
         if not (1 <= config.max_pending <= 100 and 1 <= config.max_prompt_chars <= 1000000 and 1 <= config.response_timeout <= 1800 and 1 <= config.queue_timeout <= 1800):
             raise RuntimeError('Invalid gateway limits')
+        if not 1 <= config.health_ttl <= 86400 or config.default_strategy not in {'first_available', 'priority'}:
+            raise RuntimeError('Invalid routing settings')
         return config

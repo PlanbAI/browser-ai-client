@@ -1,0 +1,6 @@
+from typing import Protocol
+
+class Adapter(Protocol):
+    """Transport-neutral contract. Errors must declare submission certainty."""
+    async def ask(self, prompt: str) -> str: ...
+    async def close(self) -> None: ...

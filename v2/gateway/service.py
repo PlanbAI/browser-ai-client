@@ -1,54 +1,84 @@
 import asyncio
+import time
+from .adapter import Adapter
 from .errors import GatewayError
 
+PAUSED = {'AUTH_REQUIRED', 'CHALLENGE_REQUIRED', 'RATE_LIMITED', 'UI_CHANGED',
+          'SUBMISSION_UNKNOWN', 'RESPONSE_TIMEOUT', 'UNEXPECTED_NAVIGATION', 'BROWSER_UNAVAILABLE'}
 
 class ProviderSlot:
-    """One active job per account, bounded waiters, no automatic retries."""
-    def __init__(self, adapter, settings):
-        self.adapter, self.settings = adapter, settings
+    def __init__(self, adapter: Adapter, settings, notify=lambda: None):
+        self.adapter, self.settings, self.notify = adapter, settings, notify
         self.lock = asyncio.Lock()
         self.pending = 0
         self.state = 'UNVERIFIED'
         self.last_error = None
         self.completed = 0
+        self.last_success = None
+        self.last_check = None
+
+    def working(self):
+        return self.state == 'READY' and self.last_success is not None and time.time() - self.last_success <= self.settings.health_ttl
+
+    def free(self):
+        return self.working() and self.pending == 0 and not self.lock.locked()
 
     def status(self):
-        return {'state': 'BUSY' if self.lock.locked() else self.state,
+        working = self.working()
+        state = self.state
+        if state == 'READY' and not working:
+            state = 'STALE'
+        elif self.lock.locked() and working:
+            state = 'BUSY'
+        return {'state': state, 'enabled': True, 'implemented': True, 'verified': working,
+                'working': working, 'free': self.free(), 'busy': self.lock.locked(),
                 'queued': max(0, self.pending - int(self.lock.locked())),
-                'last_error': self.last_error, 'completed': self.completed}
+                'last_error': self.last_error, 'completed': self.completed,
+                'last_success': self.last_success, 'last_check': self.last_check,
+                'freshness_seconds': self.settings.health_ttl}
 
-    async def ask(self, prompt):
+    async def ask(self, prompt, *, deadline=None, require_working=False):
         if self.pending >= self.settings.max_pending + 1:
-            raise GatewayError('queue_full', 'Provider queue full', 429)
+            raise GatewayError('queue_full', 'Provider queue full', 429, submission='not_submitted')
         self.pending += 1
+        self.notify()
         acquired = False
         try:
+            wait = self.settings.queue_timeout if deadline is None else min(self.settings.queue_timeout, deadline - asyncio.get_running_loop().time())
+            if wait <= 0:
+                raise GatewayError('queue_timeout', 'Request expired before submission', submission='not_submitted')
             try:
-                async with asyncio.timeout(self.settings.queue_timeout):
+                async with asyncio.timeout(wait):
                     await self.lock.acquire()
                     acquired = True
             except TimeoutError:
-                raise GatewayError('queue_timeout', 'Request expired before submission', 503) from None
-            if self.state in {'AUTH_REQUIRED', 'CHALLENGE_REQUIRED', 'RATE_LIMITED', 'UI_CHANGED', 'SUBMISSION_UNKNOWN', 'RESPONSE_TIMEOUT', 'UNEXPECTED_NAVIGATION'}:
-                raise GatewayError('provider_paused', 'Provider paused; inspect and restart gateway', 503)
+                raise GatewayError('queue_timeout', 'Request expired before submission', submission='not_submitted') from None
+            if self.state in PAUSED:
+                raise GatewayError('provider_paused', 'Provider paused; inspect and restart gateway', submission='not_submitted')
+            if require_working and not self.working():
+                raise GatewayError('provider_unverified', 'Provider is not currently verified', submission='not_submitted')
             try:
-                # Bound the entire call, including navigation and cleanup.
                 answer = await asyncio.wait_for(self.adapter.ask(prompt), self.settings.response_timeout + 90)
             except GatewayError as exc:
                 self.state, self.last_error = exc.code.upper(), exc.code
+                self.last_check = time.time()
                 raise
             except (TimeoutError, asyncio.CancelledError) as exc:
                 self.state, self.last_error = 'SUBMISSION_UNKNOWN', 'submission_unknown'
+                self.last_check = time.time()
                 if isinstance(exc, asyncio.CancelledError):
                     raise
                 raise GatewayError('submission_unknown', 'Request deadline exceeded; inspect before retrying', 504) from None
             except Exception:
                 self.state, self.last_error = 'SUBMISSION_UNKNOWN', 'submission_unknown'
+                self.last_check = time.time()
                 raise GatewayError('submission_unknown', 'Unexpected failure; inspect before retrying', 502) from None
             self.state, self.last_error = 'READY', None
+            self.last_success = self.last_check = time.time()
             self.completed += 1
             return answer
         finally:
             if acquired:
                 self.lock.release()
             self.pending -= 1
+            self.notify()

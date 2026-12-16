@@ -1,0 +1,103 @@
+import asyncio
+from typing import Literal
+from pydantic import BaseModel, ConfigDict, Field
+from .errors import GatewayError
+
+class Routing(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    strategy: Literal['fixed', 'first_available', 'fallback', 'priority']
+    order: list[str] | None = Field(default=None, max_length=50)
+    skip_busy: bool = False
+
+class Router:
+    def __init__(self, slots, settings):
+        self.slots, self.settings = slots, settings
+        self.changed = asyncio.Event()
+        self.waiters = 0
+        for slot in slots.values():
+            slot.notify = self.notify
+        for order in (settings.default_order, settings.fallback_order):
+            if len(set(order)) != len(order) or set(order) - slots.keys():
+                raise RuntimeError('Invalid configured routing order')
+
+    def notify(self):
+        self.changed.set()
+
+    def plan(self, model, route):
+        if route is None:
+            route = Routing(strategy='fixed' if model != 'auto' else self.settings.default_strategy)
+        strategy = route.strategy
+        if strategy in {'fixed', 'fallback'} and model not in self.slots:
+            raise GatewayError('model_not_found', 'Model is not enabled', 404, submission='not_submitted')
+        if strategy in {'first_available', 'priority'} and model != 'auto':
+            raise GatewayError('invalid_routing', 'Automatic strategy requires model=auto', 400, submission='not_submitted')
+        if strategy == 'fixed':
+            if route.order is not None or route.skip_busy:
+                raise GatewayError('invalid_routing', 'Fixed routing cannot use order or skip_busy', 400, submission='not_submitted')
+            return route, [model]
+        if strategy == 'fallback':
+            order = list(route.order if route.order is not None else self.settings.fallback_order)
+            if model in order or not order:
+                raise GatewayError('invalid_routing', 'Fallback requires distinct explicit alternatives', 400, submission='not_submitted')
+            order.insert(0, model)
+        elif strategy == 'priority':
+            order = list(route.order if route.order is not None else self.settings.default_order)
+        else:
+            order = list(route.order if route.order is not None else self.settings.default_order or self.slots)
+        if not order or len(set(order)) != len(order) or set(order) - self.slots.keys():
+            raise GatewayError('invalid_routing', 'Order must contain distinct enabled models', 400, submission='not_submitted')
+        return route, order
+
+    async def ask(self, model, route, prompt, request_id):
+        route, order = self.plan(model, route)
+        meta = {'strategy': route.strategy, 'request_id': request_id, 'attempts': [], 'selected': None}
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.settings.queue_timeout
+        remaining = list(order)
+        def fail(exc):
+            exc.routing = meta
+            return exc
+        if self.waiters >= max(1, len(self.slots)) * (self.settings.max_pending + 1):
+            raise fail(GatewayError('queue_full', 'Router queue full', 429, submission='not_submitted'))
+        self.waiters += 1
+        try:
+            while remaining:
+                self.changed.clear()
+                if route.strategy == 'fixed':
+                    eligible = remaining
+                else:
+                    eligible = [k for k in remaining if self.slots[k].working()]
+                if not eligible:
+                    raise fail(GatewayError('no_available_provider', 'No verified working candidate', submission='not_submitted'))
+                if route.strategy == 'first_available' or route.skip_busy:
+                    choices = [k for k in eligible if self.slots[k].free()]
+                    if not choices:
+                        left = deadline - loop.time()
+                        if left <= 0:
+                            raise fail(GatewayError('queue_timeout', 'No free provider before deadline', submission='not_submitted'))
+                        try:
+                            # Periodic wake-up also handles freshness expiry.
+                            await asyncio.wait_for(self.changed.wait(), min(left, 1))
+                        except TimeoutError:
+                            pass
+                        continue
+                    key = choices[0]
+                else:
+                    key = eligible[0]
+                if loop.time() >= deadline:
+                    raise fail(GatewayError('queue_timeout', 'Routing deadline reached', submission='not_submitted'))
+                # No await between selection and slot reservation; ask increments pending synchronously.
+                meta['selected'] = key
+                remaining.remove(key)
+                try:
+                    answer = await self.slots[key].ask(prompt, deadline=deadline, require_working=route.strategy != 'fixed')
+                except GatewayError as exc:
+                    meta['attempts'].append({'model': key, 'code': exc.code, 'submission': exc.submission})
+                    if route.strategy == 'fixed' or exc.submission != 'not_submitted' or not remaining:
+                        raise fail(exc)
+                    continue
+                meta['attempts'].append({'model': key, 'code': 'ok', 'submission': 'completed'})
+                return key, answer, meta
+            raise fail(GatewayError('no_available_provider', 'No candidate remains', submission='not_submitted'))
+        finally:
+            self.waiters -= 1

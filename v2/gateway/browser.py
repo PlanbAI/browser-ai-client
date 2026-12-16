@@ -143,6 +143,9 @@ class BrowserAdapter:
             else:
                 await composer.press('Enter')
             return await wait_response(page, self.provider, self.settings.response_timeout, done_at_start=done_at_start)
+        except GatewayError as exc:
+            exc.submission = 'unknown' if attempted else 'not_submitted'
+            raise
         except PlaywrightError:
             try:
                 await self.close()
@@ -150,7 +153,7 @@ class BrowserAdapter:
                 pass
             if attempted:
                 raise GatewayError('submission_unknown', 'Browser failed after submission attempt; do not retry automatically', 502) from None
-            raise GatewayError('browser_unavailable', 'Browser unavailable before submission') from None
+            raise GatewayError('browser_unavailable', 'Browser unavailable before submission', submission='not_submitted') from None
         finally:
             if page and not page.is_closed():
                 try:
