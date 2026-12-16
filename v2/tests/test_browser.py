@@ -7,7 +7,7 @@ import pytest
 from playwright.async_api import async_playwright
 from gateway.browser import wait_response, check_page, response_snapshot
 from gateway.errors import GatewayError
-from gateway.providers import Provider
+from gateway.providers import Provider, PROVIDERS
 
 P = Provider('https://fixture.invalid/', ('textarea',), ('.reply',), ('#stop',), ('#done',))
 
@@ -57,3 +57,25 @@ def test_hidden_responses_ignored():
     async def run(page):
         assert await response_snapshot(page, P.response) == ('.reply', ['visible'])
     asyncio.run(with_page(run, '<div class="reply">visible</div><div class="reply" hidden>hidden</div>'))
+
+def test_deepseek_completion_action_appears_after_generation():
+    async def run(page):
+        page.url = PROVIDERS['deepseek'].url
+        assert await wait_response(page, PROVIDERS['deepseek'], 9) == 'Complete answer'
+    asyncio.run(with_page(run, '''<div data-virtual-list-item-key="1">
+      <div class="ds-assistant-message-main-content ds-markdown">Partial</div></div>
+      <script>setTimeout(()=>{
+        const item = document.querySelector('[data-virtual-list-item-key]');
+        item.querySelector('.ds-markdown').textContent = 'Complete answer';
+        item.insertAdjacentHTML('beforeend', '<div role="button"><div class="ds-cross-fade">Copy</div></div>');
+      }, 1200)</script>'''))
+
+def test_deepseek_user_copy_is_not_completion():
+    async def run(page):
+        page.url = PROVIDERS['deepseek'].url
+        with pytest.raises(GatewayError, match='Completion not confirmed'):
+            await wait_response(page, PROVIDERS['deepseek'], 2)
+    asyncio.run(with_page(run, '''<div data-virtual-list-item-key="1">
+      <div role="button"><div class="ds-cross-fade">Copy</div></div></div>
+      <div data-virtual-list-item-key="2">
+      <div class="ds-assistant-message-main-content ds-markdown">Partial</div></div>'''))

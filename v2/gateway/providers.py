@@ -20,7 +20,8 @@ PROVIDERS = {
         ('textarea', '#chat-input[contenteditable="true"]', 'div[contenteditable="true"][role="textbox"]'),
         ('[data-testid="assistant-message"]', '.ds-markdown', '[data-message-author-role="assistant"]'),
         ('button[aria-label*="Stop" i]', '[role="button"][aria-label*="Stop" i]', 'button[title*="Stop" i]'),
-        ('button[aria-label*="Copy" i]', '[role="button"][aria-label*="Copy" i]', 'button[title*="Copy" i]'),
+        ('button[aria-label*="Copy" i]', '[role="button"][aria-label*="Copy" i]', 'button[title*="Copy" i]',
+         '[data-virtual-list-item-key]:has(.ds-assistant-message-main-content) [role="button"]:has(.ds-cross-fade)'),
     ),
     'gemini': Provider(
         'https://gemini.google.com/app',
