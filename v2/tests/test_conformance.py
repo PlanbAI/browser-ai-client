@@ -143,6 +143,22 @@ def test_routing_metadata_excludes_prompt_answer_and_token():
             {'model': A, 'code': 'ok', 'submission': 'completed'}]
 
 
+def test_enabled_web_providers_include_three_supported_adapters():
+    from gateway.providers import PROVIDERS
+    names = ('deepseek', 'gemini', 'perplexity')
+    assert set(names) <= PROVIDERS.keys()
+    adapters = {name: Fake() for name in names}
+    cfg = Settings(TOKEN, providers=names)
+    with TestClient(create_app(cfg, adapters)) as client:
+        models = client.get('/v1/models', headers=H).json()['data']
+        assert [m['id'] for m in models] == ['deepseek-web', 'gemini-web', 'perplexity-web']
+        states = client.get('/providers', headers=H).json()
+        for name in names:
+            assert states[name + '-web']['enabled'] is True
+            assert states[name + '-web']['implemented'] is True
+            assert states[name + '-web']['state'] == 'UNVERIFIED'
+
+
 def test_discovery_does_not_probe_providers_and_reports_transitions():
     fake = Fake(error=GatewayError('auth_required', 'Manual sign-in required'), error_once=True)
     cfg = Settings(TOKEN, providers=('deepseek',))
@@ -155,7 +171,7 @@ def test_discovery_does_not_probe_providers_and_reports_transitions():
         assert initial[A]['freshness_seconds'] == cfg.health_ttl
         assert initial['deepseek-web']['last_success'] is None
         assert initial['chatgpt-web']['state'] == 'NOT_IMPLEMENTED'
-        assert initial['perplexity-web']['state'] == 'NOT_IMPLEMENTED'
+        assert initial['perplexity-web']['state'] == 'DISABLED' and initial['perplexity-web']['implemented'] is True
         assert initial[A]['enabled'] is True
         assert initial['gemini-web']['state'] == 'DISABLED' and initial['gemini-web']['implemented'] is True
         assert initial['kimi-web']['state'] == 'NOT_IMPLEMENTED' and initial['kimi-web']['implemented'] is False

@@ -330,7 +330,8 @@ def test_test_console_browser_e2e():
                     assert await page.locator('#model option').count() == 0
                     providers = json.loads(await page.text_content('#providers'))
                     assert providers[A]['status'] == 'DISABLED'
-                    assert providers['perplexity-web']['status'] == 'NOT_IMPLEMENTED'
+                    assert providers['perplexity-web']['status'] == 'DISABLED'
+                    assert providers['chatgpt-web']['status'] == 'NOT_IMPLEMENTED'
                     availability = await page.text_content('#availability')
                     assert 'Working:  | Free:  |' in availability
                     assert TOKEN not in await page.content()

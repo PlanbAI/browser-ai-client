@@ -30,4 +30,14 @@ PROVIDERS = {
         ('button[aria-label*="Copy" i]', 'button[aria-label*="Good response" i]'),
         ('button[aria-label*="Send message" i]', 'button[aria-label="Send"]'),
     ),
+    'perplexity': Provider(
+        'https://www.perplexity.ai/',
+        ('textarea[placeholder*="Ask anything" i]', 'textarea[placeholder*="Ask" i]',
+         'div[contenteditable="true"][role="textbox"]', 'textarea'),
+        ('[data-testid="answer"]', '[data-testid="thread-answer"]',
+         '[data-message-author-role="assistant"]', '.prose'),
+        ('button[aria-label*="Stop" i]', 'button[title*="Stop" i]'),
+        ('button[aria-label*="Copy" i]', '[data-testid*="copy" i]'),
+        ('button[aria-label*="Submit" i]', 'button[aria-label*="Send" i]', 'button[type="submit"]'),
+    ),
 }

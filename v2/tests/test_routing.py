@@ -109,7 +109,8 @@ def test_discovery_and_console():
         response=c.post('/v1/chat/completions',headers=H,json={'model':A,'messages':[{'role':'user','content':'hello'}]})
         assert response.status_code==200
         assert c.get('/v1/models/available?mode=free',headers=H).json()['data'][0]['id']==A
-        assert c.get('/providers',headers=H).json()['perplexity-web']['state']=='NOT_IMPLEMENTED'
+        assert c.get('/providers',headers=H).json()['perplexity-web']['state']=='DISABLED'
+        assert c.get('/providers',headers=H).json()['chatgpt-web']['state']=='NOT_IMPLEMENTED'
         html=c.get('/test')
         assert html.status_code==200 and TOKEN not in html.text
         assert "frame-ancestors 'none'" in html.headers['content-security-policy']
