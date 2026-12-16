@@ -7,6 +7,7 @@ services:
     env_file: .env
     environment:
       VNC_PASSWORD: ""
+      BROWSER_CHANNEL: chrome
     volumes:
       - profiles:/data
     networks:
@@ -27,6 +28,8 @@ services:
     init: true
     command: [login]
     env_file: .env
+    environment:
+      BROWSER_CHANNEL: chrome
     volumes:
       - profiles:/data
     networks:

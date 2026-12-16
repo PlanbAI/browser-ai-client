@@ -8,6 +8,9 @@ RUN pip install --no-cache-dir . && python -m playwright install --with-deps chr
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 10001 gateway \
     && mkdir -p /data/profiles && chown -R gateway:gateway /data && chmod 700 /data /data/profiles
+RUN python -c "import urllib.request; urllib.request.urlretrieve('https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb', '/tmp/google-chrome.deb')" \
+    && apt-get update && apt-get install -y --no-install-recommends /tmp/google-chrome.deb \
+    && rm -f /tmp/google-chrome.deb && rm -rf /var/lib/apt/lists/*
 COPY entrypoint.sh /app/entrypoint.sh
 RUN chmod 755 /app/entrypoint.sh
 USER gateway

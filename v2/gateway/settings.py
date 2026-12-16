@@ -17,6 +17,7 @@ class Settings:
     default_strategy: str = 'first_available'
     default_order: tuple[str, ...] = ()
     fallback_order: tuple[str, ...] = ()
+    browser_channel: str = ''
 
     @classmethod
     def load(cls):
@@ -34,7 +35,10 @@ class Settings:
                      health_ttl=float(os.getenv('HEALTH_TTL', '3600')),
                      default_strategy=os.getenv('DEFAULT_STRATEGY', 'first_available'),
                      default_order=tuple(x.strip() for x in os.getenv('DEFAULT_ORDER', '').split(',') if x.strip()),
-                     fallback_order=tuple(x.strip() for x in os.getenv('FALLBACK_ORDER', '').split(',') if x.strip()))
+                     fallback_order=tuple(x.strip() for x in os.getenv('FALLBACK_ORDER', '').split(',') if x.strip()),
+                     browser_channel=os.getenv('BROWSER_CHANNEL', ''))
+        if config.browser_channel not in {'', 'chrome'}:
+            raise RuntimeError('Invalid browser channel')
         if not (1 <= config.max_pending <= 100 and 1 <= config.max_prompt_chars <= 1000000 and 1 <= config.response_timeout <= 1800 and 1 <= config.queue_timeout <= 1800):
             raise RuntimeError('Invalid gateway limits')
         if not 1 <= config.health_ttl <= 86400 or config.default_strategy not in {'first_available', 'priority'}:
