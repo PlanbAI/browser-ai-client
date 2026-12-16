@@ -47,3 +47,10 @@ Branch v2.0 created successfully after permissions were restored. Import targets
 - Reviewed HEAD 134af80. Added explicit no-provider response for empty catalog, unavailable candidate diagnostics, shared absolute execution budget plus queue deadline, and pre-submission certainty for validation/auth errors. Added five regression cases covering empty catalog, all-busy wake-up, fixed queue timeout, strict priority and unavailable preferred fallback.
 - Verification: GitHub connector read/write available; attempted local git ls-remote failed with "Could not resolve host: github.com". Cannot obtain exact current checkout in local execution environment via git; new tests not executed. No claim of passing tests or deployment. Next: run exact HEAD in an isolated checkout on workstation (or CI), then address readiness checks and console E2E; keep server preflight gate.
 - No VM or Qwen changes.
+
+
+## Isolated workstation verification — baseline passed — 2026-12-16
+- Created a separate worktree checkout of branch `v2.0` at `../browser-ai-client-v2.0`; the dirty legacy `main` checkout was not modified.
+- Created an isolated virtual environment `v2/.venv` (Python 3.11.15) and installed `.[test]`: FastAPI 0.128.2, Uvicorn 0.48.0, Playwright 1.57.0, Pydantic 2.13.5, pytest 9.0.2, httpx 0.28.1.
+- Command: `.venv/Scripts/python.exe -m pytest -q`. Result: **35 passed** in 20.69s (API, routing, offline DOM/Chromium tests). Only warning: Starlette TestClient `anyio.abc.BlockingPortal` deprecation. No live provider requests were made; no Docker/Proxmox/VM/SSH/VPN changes.
+- Next: audit FR-01–FR-05 conformance, add missing edge-case tests and fixes, verify Test Console in a local browser against fake adapters.
