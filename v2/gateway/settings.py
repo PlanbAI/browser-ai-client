@@ -13,11 +13,12 @@ class Settings:
     max_pending: int = 4
     max_prompt_chars: int = 32000
     sandbox: bool = False
-    health_ttl: float = 3600
+    health_ttl: float = 86400
     default_strategy: str = 'first_available'
     default_order: tuple[str, ...] = ()
     fallback_order: tuple[str, ...] = ()
     browser_channel: str = ''
+    status_path: Path | None = None
 
     @classmethod
     def load(cls):
@@ -32,11 +33,12 @@ class Settings:
                      max_pending=int(os.getenv('MAX_PENDING', '4')),
                      max_prompt_chars=int(os.getenv('MAX_PROMPT_CHARS', '32000')),
                      sandbox=os.getenv('CHROMIUM_SANDBOX', '0') == '1',
-                     health_ttl=float(os.getenv('HEALTH_TTL', '3600')),
+                     health_ttl=float(os.getenv('HEALTH_TTL', '86400')),
                      default_strategy=os.getenv('DEFAULT_STRATEGY', 'first_available'),
                      default_order=tuple(x.strip() for x in os.getenv('DEFAULT_ORDER', '').split(',') if x.strip()),
                      fallback_order=tuple(x.strip() for x in os.getenv('FALLBACK_ORDER', '').split(',') if x.strip()),
-                     browser_channel=os.getenv('BROWSER_CHANNEL', ''))
+                     browser_channel=os.getenv('BROWSER_CHANNEL', ''),
+                     status_path=Path(os.getenv('STATUS_PATH', '/data/provider-status.json')))
         if config.browser_channel not in {'', 'chrome'}:
             raise RuntimeError('Invalid browser channel')
         if not (1 <= config.max_pending <= 100 and 1 <= config.max_prompt_chars <= 1000000 and 1 <= config.response_timeout <= 1800 and 1 <= config.queue_timeout <= 1800):

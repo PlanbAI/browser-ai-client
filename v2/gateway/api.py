@@ -16,6 +16,7 @@ from .errors import GatewayError
 from .service import ProviderSlot
 from .router import Router, Routing
 from .console import install_console
+from .status_store import StatusStore
 
 
 class Message(BaseModel):
@@ -52,6 +53,10 @@ def create_app(settings=None, adapters=None):
         raise RuntimeError('Unknown ENABLED_WEB_PROVIDERS value')
     adapters = adapters if adapters is not None else {name: BrowserAdapter(name, PROVIDERS[name], cfg) for name in cfg.providers}
     slots = {name + '-web': ProviderSlot(adapter, cfg) for name, adapter in adapters.items()}
+    status_store = StatusStore(cfg.status_path, slots)
+    status_store.load()
+    for slot in slots.values():
+        slot.persist = status_store.save
 
     router = Router(slots, cfg)
 
@@ -105,10 +110,10 @@ def create_app(settings=None, adapters=None):
         return {'object': 'list', 'data': [{'id': key, 'object': 'model', 'created': 0, 'owned_by': 'browser-gateway'} for key in slots]}
 
     @app.get('/v1/models/available', dependencies=[Depends(auth)])
-    async def available(mode: Literal['working', 'free'] = 'working'):
+    async def available(mode: Literal['working', 'free', 'routable'] = 'working'):
         return {'object': 'list', 'data': [
             {'id': key, 'object': 'model', 'created': 0, 'owned_by': 'browser-gateway'}
-            for key, slot in slots.items() if (slot.working() if mode == 'working' else slot.free())]}
+            for key, slot in slots.items() if (slot.working() if mode == 'working' else slot.free() if mode == 'free' else slot.eligible())]}
 
     @app.get('/providers', dependencies=[Depends(auth)])
     async def providers():
@@ -121,10 +126,23 @@ def create_app(settings=None, adapters=None):
             result[key] = {'enabled': False, 'implemented': name in PROVIDERS,
                            'state': state, 'status': state,
                            'working': False, 'free': False, 'verified': False, 'busy': False,
+                           'routable': False,
                            'queued': 0, 'queue_size': 0, 'completed': 0, 'last_error': None,
                            'last_success': None, 'last_check': None,
                            'freshness_seconds': cfg.health_ttl}
         return result
+
+    @app.post('/providers/{model}/reset', dependencies=[Depends(auth)])
+    async def reset_provider(model: str):
+        slot = slots.get(model)
+        if slot is None:
+            raise GatewayError('model_not_found', 'Model is not enabled', 404, submission='not_submitted')
+        if slot.lock.locked() or slot.pending:
+            raise GatewayError('provider_busy', 'Provider is busy', 409, submission='not_submitted')
+        slot.state, slot.last_error, slot.last_success, slot.last_check = 'UNVERIFIED', None, None, None
+        slot.persist()
+        slot.notify()
+        return slot.status()
 
     @app.post('/v1/chat/completions', dependencies=[Depends(auth)])
     async def chat(body: ChatRequest):

@@ -63,7 +63,7 @@ async function refresh() {
         const workingIds = working.data.data.map(m=>m.id);
         const freeIds = free.data.data.map(m=>m.id);
         const detail = Object.entries(states.data).map(([id,s]) =>
-            id+': '+(s.status ?? s.state)+' working='+s.working+' free='+s.free+' queue='+(s.queue_size ?? s.queued)+' last_error='+(s.last_error ?? 'none')
+            id+': '+(s.status ?? s.state)+' working='+s.working+' free='+s.free+' queue='+(s.queue_size ?? s.queued)+' last_error='+(s.last_error ?? 'none')+' routable='+s.routable
         ).join(' | ');
         show('availability','Working: '+workingIds.join(', ')+' | Free: '+freeIds.join(', ')+' | '+detail);
         show('status', models.data.data.length ? 'Catalog refreshed' : 'No enabled providers');

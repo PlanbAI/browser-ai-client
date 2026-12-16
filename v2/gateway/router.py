@@ -81,15 +81,15 @@ class Router:
                 if route.strategy == 'fixed':
                     eligible = remaining
                 else:
-                    eligible = [k for k in remaining if self.slots[k].working()]
+                    eligible = [k for k in remaining if self.slots[k].eligible()]
                     for key in list(remaining):
                         if key not in eligible:
                             meta['attempts'].append({'model': key, 'code': 'provider_unavailable', 'submission': 'not_submitted'})
                             remaining.remove(key)
                 if not eligible:
-                    raise fail(GatewayError('no_available_provider', 'No verified working candidate', submission='not_submitted'))
+                    raise fail(GatewayError('no_available_provider', 'No eligible provider', submission='not_submitted'))
                 if route.strategy == 'first_available' or route.skip_busy:
-                    choices = [k for k in eligible if self.slots[k].free()]
+                    choices = [k for k in eligible if self.slots[k].available()]
                     if not choices:
                         left = deadline - loop.time()
                         if left <= 0:
@@ -109,7 +109,7 @@ class Router:
                 meta['selected'] = key
                 remaining.remove(key)
                 try:
-                    answer = await self.slots[key].ask(prompt, deadline=deadline, total_deadline=total_deadline, require_working=route.strategy != 'fixed')
+                    answer = await self.slots[key].ask(prompt, deadline=deadline, total_deadline=total_deadline)
                 except GatewayError as exc:
                     meta['attempts'].append({'model': key, 'code': exc.code, 'submission': exc.submission})
                     if route.strategy == 'fixed' or exc.submission != 'not_submitted' or not remaining:

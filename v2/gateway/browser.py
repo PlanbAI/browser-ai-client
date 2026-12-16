@@ -144,7 +144,10 @@ class BrowserAdapter:
                 await send.click()
             else:
                 await composer.press('Enter')
-            return await wait_response(page, self.provider, self.settings.response_timeout, done_at_start=done_at_start)
+            answer = await wait_response(page, self.provider, self.settings.response_timeout, done_at_start=done_at_start)
+            if self.name == 'perplexity' and answer.strip().lower().startswith('sign up and repeat your request'):
+                raise GatewayError('auth_required', 'Provider requires sign-in')
+            return answer
         except GatewayError as exc:
             exc.submission = 'unknown' if attempted else 'not_submitted'
             raise

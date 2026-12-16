@@ -67,9 +67,10 @@ def test_unavailable_and_stale():
         slots[A].last_success=0
         assert not slots[A].working() and slots[A].status()['state']=='STALE'
         selected,*_=await router.ask('auto',Routing(strategy='first_available'),'p','r')
-        assert selected==B
+        assert selected==A
+        slots[A].state='AUTH_REQUIRED'
         slots[B].state='AUTH_REQUIRED'
-        with pytest.raises(GatewayError,match='No verified'):
+        with pytest.raises(GatewayError,match='No eligible'):
             await router.ask('auto',None,'p','r')
     asyncio.run(run())
 

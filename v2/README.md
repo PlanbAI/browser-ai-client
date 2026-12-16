@@ -149,6 +149,8 @@ See [REQUIREMENTS.md](REQUIREMENTS.md) for cross-container access, Test Console,
 
 ## 7. Routing and availability (implementation checkpoint)
 
+Automatic routing may select an enabled, unverified or stale provider for a real request; no background prompts are sent. `working` and `free` remain confirmed-success lists, while `/v1/models/available?mode=routable` and `/providers` `routable` indicate eligibility, not proven health. The default confirmation freshness is 24 hours. Safe status metadata is stored in `/data/provider-status.json`; paused failures persist across restarts. After manually resolving a problem, an authenticated `POST /providers/{model}/reset` marks that provider unverified without submitting a prompt. Never reset merely to retry an ambiguous submission. Perplexity sign-up requests are reported as authentication failures, not answers.
+
 Concrete model with no routing object remains fixed. For automatic selection use model=auto. Examples of request bodies:
 
 - Fixed: model=deepseek-web, routing={"strategy":"fixed"}.
