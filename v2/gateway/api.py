@@ -138,7 +138,10 @@ def create_app(settings=None, adapters=None):
     async def body_limit(request: Request, call_next):
         # Reject oversized bodies without buffering unbounded chunked input.
         if request.method == 'POST':
-            cap = min(32 * 1024 * 1024, cfg.max_prompt_chars * 12 + 65536)
+            # Base64 expands the allowed 20 MiB attachment budget to ~28 MiB.
+            # Add the configured prompt allowance rather than scaling the whole
+            # request cap down to the default 32k-character text prompt limit.
+            cap = 32 * 1024 * 1024 + cfg.max_prompt_chars * 12 + 65536
             body = bytearray()
             async for chunk in request.stream():
                 if len(body) + len(chunk) > cap:

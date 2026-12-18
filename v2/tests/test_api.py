@@ -14,10 +14,12 @@ class Fake:
     def __init__(self, fail=None):
         self.fail = fail
         self.prompts = []
+        self.attachments = []
         self.active = self.peak = 0
         self.capabilities = frozenset({'images', 'files'})
     async def ask(self, prompt, attachments=()):
         self.prompts.append(prompt)
+        self.attachments.append(attachments)
         self.active += 1
         self.peak = max(self.peak, self.active)
         try:
@@ -59,15 +61,18 @@ def test_completion(api):
 
 def test_image_attachment_and_capability_routing(api):
     c, f = api
+    import base64
+    image = base64.b64encode(b'x' * 400_000).decode()
     r = c.post('/v1/chat/completions', headers=HEADERS, json={
         'model': 'deepseek-web',
         'messages': [{'role': 'user', 'content': [
             {'type': 'text', 'text': 'describe'},
-            {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,aGVsbG8='}},
+            {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,' + image}},
         ]}],
     })
     assert r.status_code == 200, r.text
     assert f.prompts == ['describe']
+    assert len(f.attachments[0][0][1]['buffer']) == 400_000
 
 def test_required_capability_rejects_unsupported_model(api):
     c, f = api
@@ -94,7 +99,10 @@ def test_rejections(api, change, status):
 
 def test_large_body(api):
     c, _ = api
-    assert c.post('/v1/chat/completions', content=b'x'*500000, headers=HEADERS).status_code == 413
+    response = c.post('/v1/chat/completions', headers=HEADERS,
+                      json={'model': 'deepseek-web', 'messages': [{'role': 'user', 'content': 'x' * 500_000}]})
+    assert response.status_code == 413
+    assert response.json()['error']['code'] == 'prompt_too_large'
 
 def test_pause():
     f = Fake(GatewayError('auth_required', 'login'))
