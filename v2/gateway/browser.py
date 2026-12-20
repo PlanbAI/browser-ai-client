@@ -217,15 +217,19 @@ class BrowserAdapter:
             exc.submission = 'unknown' if attempted else 'not_submitted'
             raise
         except PlaywrightError:
-            try:
-                await self.close()
-            except Exception:
-                pass
+            if self.shared_session is None:
+                try:
+                    await self.close()
+                except Exception:
+                    pass
             if attempted:
                 raise GatewayError('submission_unknown', 'Browser failed after submission attempt; do not retry automatically', 502) from None
             raise GatewayError('browser_unavailable', 'Browser unavailable before submission', submission='not_submitted') from None
         finally:
-            if page and not page.is_closed():
+            # Keep the workstation's dedicated AI tab visible for the operator
+            # after success, auth/challenge errors, and uncertain submissions.
+            # Server-side adapters keep their previous close-after-request behavior.
+            if self.shared_session is None and page and not page.is_closed():
                 try:
                     await page.close()
                 except PlaywrightError:

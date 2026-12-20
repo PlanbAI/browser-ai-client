@@ -5,9 +5,10 @@ import shutil
 from pathlib import Path
 import pytest
 from playwright.async_api import async_playwright
-from gateway.browser import wait_response, check_page, response_snapshot, upload_attachments
+from gateway.browser import BrowserAdapter, wait_response, check_page, response_snapshot, upload_attachments
 from gateway.errors import GatewayError
 from gateway.providers import Provider, PROVIDERS
+from playwright.async_api import Error as PlaywrightError
 
 P = Provider('https://fixture.invalid/', ('textarea',), ('.reply',), ('#stop',), ('#done',))
 
@@ -126,3 +127,40 @@ def test_upload_rejects_unaccepted_type_before_submission():
         assert err.value.code == 'unsupported_attachment_type'
         assert err.value.submission == 'not_submitted'
     asyncio.run(with_page(run, '<input type="file" accept="image/*">'))
+
+
+def test_shared_workstation_tab_stays_open_for_manual_recovery():
+    class Page:
+        url = PROVIDERS['deepseek'].url
+
+        def __init__(self):
+            self.closed = False
+
+        async def goto(self, *args, **kwargs):
+            raise PlaywrightError('fixture navigation failure')
+
+        def is_closed(self):
+            return self.closed
+
+        async def close(self):
+            self.closed = True
+
+    class Context:
+        def __init__(self):
+            self.page = Page()
+
+        async def new_page(self):
+            return self.page
+
+    async def run():
+        adapter = BrowserAdapter(
+            'deepseek', PROVIDERS['deepseek'], object(), shared_session=object())
+        adapter.context = Context()
+        with pytest.raises(GatewayError) as err:
+            await adapter.ask('not submitted')
+        assert err.value.code == 'browser_unavailable'
+        assert err.value.submission == 'not_submitted'
+        assert adapter.context.page.closed is False
+        assert adapter.context is not None
+
+    asyncio.run(run())
