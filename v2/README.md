@@ -206,6 +206,7 @@ not supported by this fallback.
 
 Never retry automatically after `submission=unknown` or a response timeout:
 the original provider may already have accepted the request. Manual fallback
-has a bounded `MANUAL_TIMEOUT` (default 900 seconds); after a prompt is claimed,
+has a bounded `MANUAL_TIMEOUT` (default 240 seconds, under the documented
+360-second SDK example timeout); after a prompt is claimed,
 timeout is conservatively reported as unknown. Do not refresh/retry that client
 request until its state is checked.
