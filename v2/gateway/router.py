@@ -127,7 +127,6 @@ class Router:
                     meta['attempts'].append({'model': key, 'code': exc.code, 'submission': exc.submission})
                     manual_fallback = (
                         self.settings.enable_manual_fallback
-                        and not attachments
                         and key != 'manual-web'
                         and 'manual-web' in self.slots
                         and exc.submission == 'not_submitted'

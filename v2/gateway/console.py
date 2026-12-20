@@ -9,10 +9,12 @@ HTML = """<!doctype html>
 <label class="inline"><input id="showtoken" type="checkbox"> Show token</label>
 <button id="refresh">Refresh providers</button><p id="status" role="status"></p>
 <section><h2>Providers</h2><pre id="providers">Not loaded</pre><p id="availability"></p></section>
-<section><h2>Manual fallback</h2><p>Only requests explicitly routed to <code>manual-web</code> appear here. Copy the prompt into an AI website in your browser, then paste its finished answer below. No automatic AI-provider access.</p>
+<section><h2>Manual fallback</h2><p>Requests sent through explicit or configured manual fallback appear here. Copy the prompt, download attachments if present, add them in an AI website in your browser, then paste its finished answer below. No automatic AI-provider access.</p>
+<label>Manual operator token <input id="manualtoken" type="password" autocomplete="off" spellcheck="false"></label>
 <button id="manualnext">Check manual queue</button><p id="manualstatus" role="status">No request loaded</p>
 <label>Prompt to copy <textarea id="manualprompt" rows="6" readonly></textarea></label>
 <button id="copymanual">Copy prompt</button>
+<div id="manualattachments" aria-live="polite"></div>
 <label>Answer from browser AI <textarea id="manualanswer" rows="6"></textarea></label>
 <button id="submitmanual">Return answer to waiting client</button></section>
 <section><h2>Request</h2><label>Strategy <select id="strategy"><option>fixed</option><option>first_available</option><option>fallback</option><option>priority</option></select></label>
@@ -88,6 +90,20 @@ function readDataURL(file) {
         reader.readAsDataURL(file);
     });
 }
+function manualHeaders() {
+    const operator = el('manualtoken').value;
+    return operator ? {'X-Manual-Operator-Token':operator}
+                    : {'Authorization':'Bearer '+el('token').value};
+}
+async function callManual(path, options = {}) {
+    const headers = manualHeaders();
+    if (options.body) headers['Content-Type'] = 'application/json';
+    const res = await fetch(path,{...options,headers,cache:'no-store',credentials:'omit',redirect:'error'});
+    const raw = await res.text();
+    let data;
+    try { data = JSON.parse(raw); } catch { data = {error:{message:raw}}; }
+    return {res,data};
+}
 async function build() {
     const strategy = el('strategy').value;
     const auto = strategy === 'first_available' || strategy === 'priority';
@@ -146,15 +162,41 @@ async function copy(value) {
 async function loadManual() {
     el('manualnext').disabled = true;
     try {
-        const {res,data} = await call('/operator/manual/next');
+        const {res,data} = await callManual('/operator/manual/next');
         if (res.status === 204) {
             manualJob = null; show('manualprompt',''); show('manualstatus','Queue empty'); return;
         }
         if (!res.ok) throw Error(data.error?.message || 'HTTP '+res.status);
         manualJob = data; show('manualprompt',data.prompt); show('manualanswer','');
-        show('manualstatus','Request '+data.id+' is ready. Copy it to your browser AI; do not reload this page until answered.');
+        const files = el('manualattachments');
+        files.replaceChildren();
+        for (const [index,file] of (data.attachments || []).entries()) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = 'Download '+file.filename+' ('+file.size+' bytes)';
+            button.addEventListener('click',()=>downloadManualAttachment(index));
+            files.appendChild(button);
+        }
+        show('manualstatus','Request '+data.id+' is ready. Copy the prompt and download attachments to your workstation before using the browser AI.');
     } catch(e) { show('manualstatus',e.message); }
     finally { el('manualnext').disabled = false; }
+}
+async function downloadManualAttachment(index) {
+    if (!manualJob) { show('manualstatus','Load a request first'); return; }
+    try {
+        const res = await fetch('/operator/manual/'+encodeURIComponent(manualJob.id)+'/attachments/'+index,{
+            headers:manualHeaders(),
+            cache:'no-store', credentials:'omit', redirect:'error'
+        });
+        if (!res.ok) throw Error('Attachment download failed (HTTP '+res.status+')');
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url; link.download = manualJob.attachments[index].filename;
+        document.body.appendChild(link); link.click(); link.remove();
+        URL.revokeObjectURL(url);
+        show('manualstatus','Downloaded '+manualJob.attachments[index].filename+'; attach it in your browser AI.');
+    } catch(e) { show('manualstatus',e.message); }
 }
 async function submitManual() {
     if (!manualJob) { show('manualstatus','Load a request first'); return; }
@@ -162,7 +204,7 @@ async function submitManual() {
     if (!answer.trim()) { show('manualstatus','Paste the completed answer first'); return; }
     el('submitmanual').disabled = true;
     try {
-        const {res,data} = await call('/operator/manual/answer',{method:'POST',body:JSON.stringify({id:manualJob.id,answer})});
+        const {res,data} = await callManual('/operator/manual/answer',{method:'POST',body:JSON.stringify({id:manualJob.id,answer})});
         if (!res.ok) throw Error(data.error?.message || 'HTTP '+res.status);
         show('manualstatus','Answer returned to waiting client'); manualJob = null;
         show('manualprompt',''); show('manualanswer','');

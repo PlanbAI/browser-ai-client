@@ -194,15 +194,22 @@ gateway's current private address (example below uses local port 18000):
 ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18000:CONTAINER_PRIVATE_IP:8000 bot-hosting
 ```
 
-Then open `http://127.0.0.1:18000/test`. In
-**Manual fallback**, check the queue, copy the prompt into an AI website in
-your own browser, then paste the finished answer and return it to the waiting
-client. The bot continues to use the same `/v1/chat/completions` API and gets a
-normal completion response. No prompt is automatically sent to a different
-provider. The manual queue is in memory only, is protected by the gateway
-Bearer token, and defaults to disabled; do not enable it unless the operator
-accepts that requests may be copied to the selected browser AI. Attachments are
-not supported by this fallback.
+Then open `http://127.0.0.1:18000/test`. In **Manual fallback**, enter the
+separate `MANUAL_OPERATOR_TOKEN` if configured (otherwise the gateway Bearer
+token), check the queue, copy the prompt, download each attachment, and add
+them in an AI website in your browser. Paste the finished answer back into the
+console. The bot continues to use the same `/v1/chat/completions` API and gets a
+normal completion response. Files are downloaded only to the operator's
+workstation; the gateway does not forward them to a provider. The in-memory
+queue and attachment downloads are protected by authenticated operator
+endpoints and expire with the request.
+
+The separate operator token authorizes only `/operator/manual/*`, not bot API
+calls. Invalid operator credentials are limited to five attempts per source IP
+per minute. A short PIN such as `1111` is still weak: use it only over the
+loopback SSH tunnel and keep the gateway unpublished to LAN/public networks.
+The manual queue defaults to disabled; enabling it means the operator may copy
+request text and files to the AI website they choose.
 
 Never retry automatically after `submission=unknown` or a response timeout:
 the original provider may already have accepted the request. Manual fallback

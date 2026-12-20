@@ -3,6 +3,7 @@
 Only loopback HTTP and local Chromium are used; no real provider site is contacted.
 """
 import asyncio
+import base64
 import json
 import os
 import shutil
@@ -121,6 +122,52 @@ def test_manual_console_receives_request():
                         response = await completion
                         assert response.status_code == 200
                         assert response.json()['choices'][0]['message']['content'] == 'operator answer'
+                finally:
+                    await browser.close()
+    asyncio.run(run())
+
+
+def test_manual_console_downloads_queued_attachment():
+    async def run():
+        app = create_app(Settings(TOKEN, enable_manual_fallback=True, manual_timeout=10,
+                                  manual_operator_token='1111'), {})
+        raw_file = b'%PDF-1.4 manual console file'
+        async with serve(app) as base:
+            async with async_playwright() as pw:
+                browser = await chromium_launch(pw)
+                try:
+                    page = await browser.new_page()
+                    await page.goto(base + '/test')
+                    await page.fill('#manualtoken', '1111')
+                    async with httpx.AsyncClient(base_url=base, headers=H, timeout=15) as client:
+                        completion = asyncio.create_task(client.post('/v1/chat/completions', json={
+                            'model': 'manual-web',
+                            'messages': [{'role': 'user', 'content': [
+                                {'type': 'text', 'text': 'read this'},
+                                {'type': 'file', 'file': {
+                                    'filename': 'operator-report.pdf',
+                                    'mime_type': 'application/pdf',
+                                    'data': base64.b64encode(raw_file).decode(),
+                                }},
+                            ]}],
+                        }))
+                        for _ in range(10):
+                            await page.click('#manualnext')
+                            if await page.locator('#manualattachments button').count():
+                                break
+                            await asyncio.sleep(.1)
+                        assert await page.locator('#manualattachments button').count() == 1
+                        async with page.expect_download() as download_info:
+                            await page.click('#manualattachments button')
+                        download = await download_info.value
+                        assert download.suggested_filename == 'operator-report.pdf'
+                        assert Path(await download.path()).read_bytes() == raw_file
+                        await page.fill('#manualanswer', 'file reviewed')
+                        await page.click('#submitmanual')
+                        await wait_text(page, '#manualstatus', 'Answer returned')
+                        response = await completion
+                        assert response.status_code == 200
+                        assert response.json()['choices'][0]['message']['content'] == 'file reviewed'
                 finally:
                     await browser.close()
     asyncio.run(run())

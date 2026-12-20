@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import time
 import pytest
 import httpx
@@ -215,6 +216,69 @@ def test_opt_in_fixed_request_safely_falls_back_to_manual_operator():
             assert [attempt['submission'] for attempt in body['routing']['attempts']] == [
                 'not_submitted', 'completed']
     asyncio.run(run())
+
+
+def test_manual_operator_can_download_attachment_before_answering():
+    async def run():
+        operator_headers = {'X-Manual-Operator-Token': '1111'}
+        cfg = Settings(TOKEN, enable_manual_fallback=True, manual_timeout=2,
+                       manual_operator_token='1111')
+        app = create_app(cfg, {})
+        transport = httpx.ASGITransport(app=app)
+        raw_file = b'%PDF-1.4 manual test'
+        async with httpx.AsyncClient(transport=transport, base_url='http://test') as client:
+            request = asyncio.create_task(client.post(
+                '/v1/chat/completions', headers=H,
+                json={'model': 'manual-web', 'messages': [{'role': 'user', 'content': [
+                    {'type': 'text', 'text': 'describe this'},
+                    {'type': 'file', 'file': {'filename': 'report.pdf',
+                                               'mime_type': 'application/pdf',
+                                               'data': base64.b64encode(raw_file).decode()}},
+                ]}]},
+            ))
+            for _ in range(20):
+                job = await client.get('/operator/manual/next', headers=operator_headers)
+                if job.status_code == 200:
+                    break
+                await asyncio.sleep(.01)
+            assert job.json()['attachments'] == [{
+                'filename': 'report.pdf', 'mime_type': 'application/pdf',
+                'capability': 'files', 'size': len(raw_file),
+            }]
+            unauthorized = await client.get(f"/operator/manual/{job.json()['id']}/attachments/0")
+            assert unauthorized.status_code == 401
+            assert (await client.get('/v1/models', headers=operator_headers)).status_code == 401
+            downloaded = await client.get(
+                f"/operator/manual/{job.json()['id']}/attachments/0", headers=operator_headers)
+            assert downloaded.status_code == 200
+            assert downloaded.content == raw_file
+            assert downloaded.headers['content-type'] == 'application/pdf'
+            await client.post('/operator/manual/answer', headers=operator_headers,
+                              json={'id': job.json()['id'], 'answer': 'document summary'})
+            response = await request
+            assert response.status_code == 200
+            assert response.json()['choices'][0]['message']['content'] == 'document summary'
+    asyncio.run(run())
+
+
+def test_short_manual_operator_token_is_separate_and_rate_limited():
+    with TestClient(create_app(
+        Settings(TOKEN, enable_manual_fallback=True, manual_operator_token='1111'), {}
+    )) as client:
+        for _ in range(5):
+            assert client.get(
+                '/operator/manual/next',
+                headers={'X-Manual-Operator-Token': 'wrong'},
+            ).status_code == 401
+        assert client.get(
+            '/operator/manual/next',
+            headers={'X-Manual-Operator-Token': '1111'},
+        ).status_code == 429
+        assert client.get(
+            '/v1/models',
+            headers={'X-Manual-Operator-Token': '1111'},
+        ).status_code == 401
+
 
 def test_queue_deadline_no_submission():
     async def run():

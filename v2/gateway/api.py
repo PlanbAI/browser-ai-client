@@ -2,10 +2,12 @@ import hmac
 import json
 import base64
 import binascii
+import re
 import time
 import uuid
 from contextlib import asynccontextmanager
 from typing import Literal
+from urllib.parse import quote
 from fastapi import FastAPI, Request, Depends, Header
 from fastapi.responses import JSONResponse, Response
 from fastapi.exceptions import RequestValidationError
@@ -133,6 +135,27 @@ def create_app(settings=None, adapters=None):
         if not hmac.compare_digest(authorization.encode(), ('Bearer ' + cfg.token).encode()):
             raise GatewayError('unauthorized', 'Invalid bearer token', 401, submission='not_submitted')
 
+    manual_auth_failures = {}
+
+    async def manual_auth(request: Request, authorization: str = Header(default=''),
+                          x_manual_operator_token: str = Header(default='')):
+        if hmac.compare_digest(authorization.encode(), ('Bearer ' + cfg.token).encode()):
+            return
+        configured = cfg.manual_operator_token
+        client_ip = request.client.host if request.client else 'unknown'
+        now = time.monotonic()
+        failures, started = manual_auth_failures.get(client_ip, (0, now))
+        if now - started >= 60:
+            failures, started = 0, now
+        if failures >= 5:
+            raise GatewayError('operator_rate_limited', 'Too many invalid operator credentials; wait one minute',
+                               429, submission='not_submitted')
+        if configured and hmac.compare_digest(x_manual_operator_token.encode(), configured.encode()):
+            manual_auth_failures.pop(client_ip, None)
+            return
+        manual_auth_failures[client_ip] = (failures + 1, started)
+        raise GatewayError('unauthorized', 'Invalid operator credentials', 401, submission='not_submitted')
+
     @app.exception_handler(GatewayError)
     async def handle_error(request, exc):
         headers = {'WWW-Authenticate': 'Bearer'} if exc.status == 401 else None
@@ -195,7 +218,7 @@ def create_app(settings=None, adapters=None):
                             'freshness_seconds': cfg.health_ttl}
         return result
 
-    @app.get('/operator/manual/next', dependencies=[Depends(auth)])
+    @app.get('/operator/manual/next', dependencies=[Depends(manual_auth)])
     async def manual_next():
         adapter = adapters.get('manual')
         if adapter is None:
@@ -203,7 +226,7 @@ def create_app(settings=None, adapters=None):
         job = await adapter.next_job()
         return job if job is not None else Response(status_code=204)
 
-    @app.post('/operator/manual/answer', dependencies=[Depends(auth)])
+    @app.post('/operator/manual/answer', dependencies=[Depends(manual_auth)])
     async def manual_answer(body: ManualAnswer):
         adapter = adapters.get('manual')
         if adapter is None:
@@ -211,6 +234,29 @@ def create_app(settings=None, adapters=None):
         if not adapter.complete(body.id, body.answer):
             raise GatewayError('manual_job_not_found', 'Manual request expired or was already completed', 404, submission='not_submitted')
         return {'status': 'completed'}
+
+    @app.get('/operator/manual/{job_id}/attachments/{index}', dependencies=[Depends(manual_auth)])
+    async def manual_attachment(job_id: str, index: int):
+        adapter = adapters.get('manual')
+        if adapter is None:
+            raise GatewayError('manual_disabled', 'Manual fallback is disabled', 404, submission='not_submitted')
+        item = adapter.attachment(job_id, index)
+        if item is None:
+            raise GatewayError('manual_attachment_not_found', 'Attachment is unavailable or request expired', 404, submission='not_submitted')
+        filename = str(item['filename']).replace('\\', '/').rsplit('/', 1)[-1]
+        filename = ''.join(c for c in filename if c.isprintable())[:180] or 'attachment.bin'
+        mime_type = item['mime_type']
+        if not re.fullmatch(r'[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+', mime_type):
+            mime_type = 'application/octet-stream'
+        return Response(
+            content=item['data'],
+            media_type=mime_type,
+            headers={
+                'Content-Disposition': f"attachment; filename*=UTF-8''{quote(filename, safe='')}",
+                'Cache-Control': 'no-store',
+                'X-Content-Type-Options': 'nosniff',
+            },
+        )
 
     @app.post('/providers/{model}/reset', dependencies=[Depends(auth)])
     async def reset_provider(model: str):

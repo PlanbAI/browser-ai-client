@@ -9,7 +9,7 @@ from .errors import GatewayError
 class ManualAdapter:
     """Wait for an authenticated operator to copy a prompt to a browser AI."""
 
-    capabilities = frozenset()
+    capabilities = frozenset({'images', 'files'})
 
     def __init__(self, timeout: float = 900):
         self.timeout = timeout
@@ -17,15 +17,23 @@ class ManualAdapter:
         self._jobs = {}
 
     async def ask(self, prompt, attachments=()):
-        if attachments:
-            raise GatewayError(
-                'unsupported_capability', 'Manual fallback does not accept attachments',
-                400, submission='not_submitted',
-            )
+        files = []
+        for capability, item in attachments:
+            data = item.get('buffer')
+            if not isinstance(data, bytes):
+                raise GatewayError('invalid_attachment', 'Manual attachment data is unavailable',
+                                   400, submission='not_submitted')
+            files.append({
+                'filename': item.get('filename') or 'attachment.bin',
+                'mime_type': item.get('mime_type') or 'application/octet-stream',
+                'capability': capability,
+                'size': len(data),
+                'data': data,
+            })
         job_id = uuid.uuid4().hex
         future = asyncio.get_running_loop().create_future()
         job = {'id': job_id, 'prompt': prompt, 'created': time.time(),
-               'future': future, 'claimed': False}
+               'future': future, 'claimed': False, 'attachments': files}
         self._jobs[job_id] = job
         await self._queue.put(job_id)
         try:
@@ -48,7 +56,23 @@ class ManualAdapter:
             job = self._jobs.get(job_id)
             if job and not job['future'].done():
                 job['claimed'] = True
-                return {'id': job_id, 'prompt': job['prompt'], 'created': job['created']}
+                return {
+                    'id': job_id,
+                    'prompt': job['prompt'],
+                    'created': job['created'],
+                    'attachments': [
+                        {key: item[key] for key in ('filename', 'mime_type', 'capability', 'size')}
+                        for item in job['attachments']
+                    ],
+                }
+
+    def attachment(self, job_id, index):
+        job = self._jobs.get(job_id)
+        if not job or job['future'].done() or not job['claimed']:
+            return None
+        if index < 0 or index >= len(job['attachments']):
+            return None
+        return job['attachments'][index]
 
     def complete(self, job_id, answer):
         job = self._jobs.get(job_id)
