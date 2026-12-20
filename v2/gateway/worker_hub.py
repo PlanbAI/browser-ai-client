@@ -164,6 +164,10 @@ class _Pending:
 
 
 class WindowsWorkerAdapter:
+    # Connecting a worker must not itself trigger provider prompts. A future
+    # worker-specific probe policy can opt in explicitly.
+    health_probe_enabled = False
+
     def __init__(self, provider, hub, capabilities=(), timeout=360):
         self.provider = provider
         self.hub = hub

@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from gateway.api import create_app
 from gateway.errors import GatewayError
 from gateway.settings import Settings
-from gateway.worker_hub import WindowsWorkerHub
+from gateway.worker_hub import WindowsWorkerAdapter, WindowsWorkerHub
 from gateway.workstation_worker import _handle_job
 
 
@@ -136,6 +136,12 @@ def test_worker_auth_and_status_are_separate_from_browser_readiness():
             assert provider['worker_connected'] is True
             assert provider['working'] is False
             assert provider['routable'] is True
+            assert app.state.worker_hub.providers == frozenset({'deepseek'})
+
+
+def test_worker_registration_does_not_trigger_a_health_prompt():
+    adapter = WindowsWorkerAdapter('deepseek', WindowsWorkerHub(WORKER_TOKEN, {'deepseek'}))
+    assert adapter.health_probe_enabled is False
 
 
 def test_workstation_worker_validates_and_preserves_attachments():
