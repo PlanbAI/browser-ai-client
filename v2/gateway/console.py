@@ -194,7 +194,7 @@ async function downloadManualAttachment(index) {
         const link = document.createElement('a');
         link.href = url; link.download = manualJob.attachments[index].filename;
         document.body.appendChild(link); link.click(); link.remove();
-        URL.revokeObjectURL(url);
+        setTimeout(()=>URL.revokeObjectURL(url),1000);
         show('manualstatus','Downloaded '+manualJob.attachments[index].filename+'; attach it in your browser AI.');
     } catch(e) { show('manualstatus',e.message); }
 }

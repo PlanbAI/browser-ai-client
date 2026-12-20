@@ -23,9 +23,11 @@ class ManualAdapter:
             if not isinstance(data, bytes):
                 raise GatewayError('invalid_attachment', 'Manual attachment data is unavailable',
                                    400, submission='not_submitted')
+            filename = item.get('filename')
+            mime_type = item.get('mime_type')
             files.append({
-                'filename': item.get('filename') or 'attachment.bin',
-                'mime_type': item.get('mime_type') or 'application/octet-stream',
+                'filename': filename if isinstance(filename, str) and filename else 'attachment.bin',
+                'mime_type': mime_type if isinstance(mime_type, str) else 'application/octet-stream',
                 'capability': capability,
                 'size': len(data),
                 'data': data,

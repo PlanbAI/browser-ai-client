@@ -246,7 +246,9 @@ def create_app(settings=None, adapters=None):
         filename = str(item['filename']).replace('\\', '/').rsplit('/', 1)[-1]
         filename = ''.join(c for c in filename if c.isprintable())[:180] or 'attachment.bin'
         mime_type = item['mime_type']
-        if not re.fullmatch(r'[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+', mime_type):
+        if not isinstance(mime_type, str) or not re.fullmatch(
+            r'[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+', mime_type
+        ):
             mime_type = 'application/octet-stream'
         return Response(
             content=item['data'],

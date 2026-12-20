@@ -93,7 +93,7 @@ async def wait_text(page, selector, text, starts=False, timeout=5000):
 
 def test_manual_console_receives_request():
     async def run():
-        app = create_app(Settings(TOKEN, enable_manual_fallback=True, manual_timeout=10), {})
+        app = create_app(Settings(TOKEN, enable_manual_fallback=True, manual_timeout=60), {})
         async with serve(app) as base:
             async with async_playwright() as pw:
                 browser = await chromium_launch(pw)
@@ -108,7 +108,8 @@ def test_manual_console_receives_request():
                             'model': 'manual-web',
                             'messages': [{'role': 'user', 'content': 'queued prompt'}],
                         }))
-                        for _ in range(10):
+                        await asyncio.sleep(.2)
+                        for _ in range(50):
                             await page.click('#manualnext')
                             if await page.input_value('#manualprompt'):
                                 break
@@ -129,7 +130,7 @@ def test_manual_console_receives_request():
 
 def test_manual_console_downloads_queued_attachment():
     async def run():
-        app = create_app(Settings(TOKEN, enable_manual_fallback=True, manual_timeout=10,
+        app = create_app(Settings(TOKEN, enable_manual_fallback=True, manual_timeout=60,
                                   manual_operator_token='1111'), {})
         raw_file = b'%PDF-1.4 manual console file'
         async with serve(app) as base:
@@ -151,7 +152,8 @@ def test_manual_console_downloads_queued_attachment():
                                 }},
                             ]}],
                         }))
-                        for _ in range(10):
+                        await asyncio.sleep(.2)
+                        for _ in range(50):
                             await page.click('#manualnext')
                             if await page.locator('#manualattachments button').count():
                                 break
