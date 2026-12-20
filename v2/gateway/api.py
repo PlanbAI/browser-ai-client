@@ -7,7 +7,7 @@ import uuid
 from contextlib import asynccontextmanager
 from typing import Literal
 from fastapi import FastAPI, Request, Depends, Header
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict, Field
 from . import __version__
@@ -19,6 +19,7 @@ from .service import ProviderSlot
 from .router import Router, Routing
 from .console import install_console
 from .status_store import StatusStore
+from .manual import ManualAdapter
 
 
 class Message(BaseModel):
@@ -33,6 +34,12 @@ class ChatRequest(BaseModel):
     messages: list[Message] = Field(min_length=1, max_length=100)
     stream: Literal[False] = False
     routing: Routing | None = None
+
+
+class ManualAnswer(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    id: str = Field(min_length=1, max_length=64)
+    answer: str = Field(min_length=1, max_length=1000000)
 
 
 def prompt_for(messages):
@@ -98,6 +105,8 @@ def create_app(settings=None, adapters=None):
     if set(cfg.providers) - PROVIDERS.keys():
         raise RuntimeError('Unknown ENABLED_WEB_PROVIDERS value')
     adapters = adapters if adapters is not None else {name: BrowserAdapter(name, PROVIDERS[name], cfg) for name in cfg.providers}
+    if cfg.enable_manual_fallback and adapters is not None:
+        adapters['manual'] = ManualAdapter(cfg.manual_timeout)
     slots = {name + '-web': ProviderSlot(adapter, cfg) for name, adapter in adapters.items()}
     status_store = StatusStore(cfg.status_path, slots)
     status_store.load()
@@ -172,19 +181,36 @@ def create_app(settings=None, adapters=None):
         result = {key: slot.status() for key, slot in slots.items()}
         for key, slot in slots.items():
             result[key]['capabilities'] = sorted(getattr(slot.adapter, 'capabilities', ()))
-        for name in ('deepseek', 'gemini', 'chatgpt', 'qwen', 'kimi', 'perplexity', 'huggingchat'):
+        for name in ('deepseek', 'gemini', 'chatgpt', 'qwen', 'kimi', 'perplexity', 'huggingchat', 'manual'):
             key = name + '-web'
             if key in result:
                 continue
-            state = 'DISABLED' if name in PROVIDERS else 'NOT_IMPLEMENTED'
-            result[key] = {'enabled': False, 'implemented': name in PROVIDERS,
+            state = 'DISABLED' if name in PROVIDERS or name == 'manual' else 'NOT_IMPLEMENTED'
+            result[key] = {'enabled': False, 'implemented': name in PROVIDERS or name == 'manual',
                            'state': state, 'status': state,
                            'working': False, 'free': False, 'verified': False, 'busy': False,
                            'routable': False,
                            'queued': 0, 'queue_size': 0, 'completed': 0, 'last_error': None,
                            'last_success': None, 'last_check': None,
-                           'freshness_seconds': cfg.health_ttl}
+                            'freshness_seconds': cfg.health_ttl}
         return result
+
+    @app.get('/operator/manual/next', dependencies=[Depends(auth)])
+    async def manual_next():
+        adapter = adapters.get('manual')
+        if adapter is None:
+            raise GatewayError('manual_disabled', 'Manual fallback is disabled', 404, submission='not_submitted')
+        job = await adapter.next_job()
+        return job if job is not None else Response(status_code=204)
+
+    @app.post('/operator/manual/answer', dependencies=[Depends(auth)])
+    async def manual_answer(body: ManualAnswer):
+        adapter = adapters.get('manual')
+        if adapter is None:
+            raise GatewayError('manual_disabled', 'Manual fallback is disabled', 404, submission='not_submitted')
+        if not adapter.complete(body.id, body.answer):
+            raise GatewayError('manual_job_not_found', 'Manual request expired or was already completed', 404, submission='not_submitted')
+        return {'status': 'completed'}
 
     @app.post('/providers/{model}/reset', dependencies=[Depends(auth)])
     async def reset_provider(model: str):

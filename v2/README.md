@@ -173,3 +173,39 @@ On this target Docker 26.1.5, publishing a localhost port is not a sufficient is
 If local port 8000 is occupied, map another local port, e.g. `-L 127.0.0.1:18000:CONTAINER_PRIVATE_IP:8000`, and open `http://127.0.0.1:18000/test` or set `AI_BASE_URL=http://127.0.0.1:18000/v1`. Where actual host-loopback isolation has been verified, the loopback-only target may be used instead: `ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8000:127.0.0.1:8000 bot-hosting`. The optional `compose.dev-access.yaml` loopback mapping (Docker publishes `127.0.0.1:8000` only, never all interfaces) is for environments where that isolation is proven; do not enable it on the target until confirmed. Substitute the current private IP and recreate the tunnel if it changes. Do not configure a fixed IP or change SSH policies. Server containers continue using `http://ai-gateway:8000/v1`. All protected endpoints still require the bearer token, and SSH does not retry requests.
 
 Verification: 75 offline tests passed, including local Chromium E2E of /test against fake adapters (Show token checkbox without persistence, invalid token/model, empty catalog, routing controls, queue_full, timeout, malicious HTML rendering, no token in HTML). Target Docker build/run, cross-container client acceptance, SSH tunnel acceptance and container health were verified on VM 102; see STATUS.md.
+
+## 9. Operator-mediated manual fallback (opt-in)
+
+For temporary recovery when a server browser provider is unavailable **before**
+submission, enable `ENABLE_MANUAL_FALLBACK=1`. With this explicit operator
+setting, ordinary fixed-model requests can wait for a manual answer after a
+confirmed pre-submission provider failure; callers do not need code changes.
+An explicit fallback route may also name `manual-web`:
+
+```json
+{"model":"deepseek-web","messages":[{"role":"user","content":"..."}],
+ "routing":{"strategy":"fallback","order":["manual-web"]}}
+```
+
+Open `/test` from the operator workstation through an SSH tunnel to the
+gateway's current private address (example below uses local port 18000):
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18000:CONTAINER_PRIVATE_IP:8000 bot-hosting
+```
+
+Then open `http://127.0.0.1:18000/test`. In
+**Manual fallback**, check the queue, copy the prompt into an AI website in
+your own browser, then paste the finished answer and return it to the waiting
+client. The bot continues to use the same `/v1/chat/completions` API and gets a
+normal completion response. No prompt is automatically sent to a different
+provider. The manual queue is in memory only, is protected by the gateway
+Bearer token, and defaults to disabled; do not enable it unless the operator
+accepts that requests may be copied to the selected browser AI. Attachments are
+not supported by this fallback.
+
+Never retry automatically after `submission=unknown` or a response timeout:
+the original provider may already have accepted the request. Manual fallback
+has a bounded `MANUAL_TIMEOUT` (default 900 seconds); after a prompt is claimed,
+timeout is conservatively reported as unknown. Do not refresh/retry that client
+request until its state is checked.

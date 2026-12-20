@@ -90,6 +90,42 @@ async def wait_text(page, selector, text, starts=False, timeout=5000):
     return await page.text_content(selector)
 
 
+def test_manual_console_receives_request():
+    async def run():
+        app = create_app(Settings(TOKEN, enable_manual_fallback=True, manual_timeout=10), {})
+        async with serve(app) as base:
+            async with async_playwright() as pw:
+                browser = await chromium_launch(pw)
+                try:
+                    page = await browser.new_page()
+                    page_errors = []
+                    page.on('pageerror', lambda error: page_errors.append(str(error)))
+                    await page.goto(base + '/test')
+                    await page.fill('#token', TOKEN)
+                    async with httpx.AsyncClient(base_url=base, headers=H, timeout=15) as client:
+                        completion = asyncio.create_task(client.post('/v1/chat/completions', json={
+                            'model': 'manual-web',
+                            'messages': [{'role': 'user', 'content': 'queued prompt'}],
+                        }))
+                        for _ in range(10):
+                            await page.click('#manualnext')
+                            if await page.input_value('#manualprompt'):
+                                break
+                            await asyncio.sleep(.1)
+                        assert await page.input_value('#manualprompt') == 'queued prompt', (
+                            await page.text_content('#manualstatus'), page_errors
+                        )
+                        await page.fill('#manualanswer', 'operator answer')
+                        await page.click('#submitmanual')
+                        await wait_text(page, '#manualstatus', 'Answer returned')
+                        response = await completion
+                        assert response.status_code == 200
+                        assert response.json()['choices'][0]['message']['content'] == 'operator answer'
+                finally:
+                    await browser.close()
+    asyncio.run(run())
+
+
 def test_test_console_browser_e2e():
     async def run():
         fakes = {'deepseek': ConsoleFake('deepseek'), 'gemini': ConsoleFake('gemini')}

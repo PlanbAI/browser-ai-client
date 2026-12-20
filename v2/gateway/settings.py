@@ -19,6 +19,8 @@ class Settings:
     fallback_order: tuple[str, ...] = ()
     browser_channel: str = ''
     status_path: Path | None = None
+    enable_manual_fallback: bool = False
+    manual_timeout: float = 900
 
     @classmethod
     def load(cls):
@@ -38,10 +40,12 @@ class Settings:
                      default_order=tuple(x.strip() for x in os.getenv('DEFAULT_ORDER', '').split(',') if x.strip()),
                      fallback_order=tuple(x.strip() for x in os.getenv('FALLBACK_ORDER', '').split(',') if x.strip()),
                      browser_channel=os.getenv('BROWSER_CHANNEL', ''),
-                     status_path=Path(os.getenv('STATUS_PATH', '/data/provider-status.json')))
+                     status_path=Path(os.getenv('STATUS_PATH', '/data/provider-status.json')),
+                     enable_manual_fallback=os.getenv('ENABLE_MANUAL_FALLBACK', '0') == '1',
+                     manual_timeout=float(os.getenv('MANUAL_TIMEOUT', '900')))
         if config.browser_channel not in {'', 'chrome'}:
             raise RuntimeError('Invalid browser channel')
-        if not (1 <= config.max_pending <= 100 and 1 <= config.max_prompt_chars <= 1000000 and 1 <= config.response_timeout <= 1800 and 1 <= config.queue_timeout <= 1800):
+        if not (1 <= config.max_pending <= 100 and 1 <= config.max_prompt_chars <= 1000000 and 1 <= config.response_timeout <= 1800 and 1 <= config.queue_timeout <= 1800 and 1 <= config.manual_timeout <= 86400):
             raise RuntimeError('Invalid gateway limits')
         if not 1 <= config.health_ttl <= 86400 or config.default_strategy not in {'first_available', 'priority'}:
             raise RuntimeError('Invalid routing settings')

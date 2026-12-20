@@ -1,6 +1,7 @@
 import asyncio
 import time
 import pytest
+import httpx
 from fastapi.testclient import TestClient
 from gateway.api import create_app
 from gateway.errors import GatewayError
@@ -156,6 +157,63 @@ def test_busy_wait_and_release():
         finally:
             slots[A].pending=0
             slots[A].lock.release()
+    asyncio.run(run())
+
+
+def test_manual_fallback_is_authenticated_and_returns_operator_answer():
+    async def run():
+        cfg = Settings(TOKEN, enable_manual_fallback=True, manual_timeout=2)
+        app = create_app(cfg, {})
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url='http://test') as client:
+            assert (await client.get('/operator/manual/next')).status_code == 401
+            request = asyncio.create_task(client.post(
+                '/v1/chat/completions', headers=H,
+                json={'model': 'manual-web', 'messages': [{'role': 'user', 'content': 'hello'}]},
+            ))
+            for _ in range(20):
+                job = await client.get('/operator/manual/next', headers=H)
+                if job.status_code == 200:
+                    break
+                await asyncio.sleep(.01)
+            assert job.json()['prompt'] == 'hello'
+            completed = await client.post('/operator/manual/answer', headers=H,
+                                          json={'id': job.json()['id'], 'answer': 'browser answer'})
+            assert completed.status_code == 200
+            response = await request
+            assert response.status_code == 200
+            assert response.json()['choices'][0]['message']['content'] == 'browser answer'
+    asyncio.run(run())
+
+
+def test_opt_in_fixed_request_safely_falls_back_to_manual_operator():
+    async def run():
+        failed = Fake(error=GatewayError('browser_unavailable', 'failed before send',
+                                         submission='not_submitted'))
+        cfg = Settings(TOKEN, enable_manual_fallback=True, manual_timeout=2)
+        app = create_app(cfg, {'deepseek': failed})
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url='http://test') as client:
+            request = asyncio.create_task(client.post(
+                '/v1/chat/completions', headers=H,
+                json={'model': A, 'messages': [{'role': 'user', 'content': 'hello'}]},
+            ))
+            for _ in range(20):
+                job = await client.get('/operator/manual/next', headers=H)
+                if job.status_code == 200:
+                    break
+                await asyncio.sleep(.01)
+            assert job.json()['prompt'] == 'hello'
+            await client.post('/operator/manual/answer', headers=H,
+                              json={'id': job.json()['id'], 'answer': 'handled on workstation'})
+            response = await request
+            assert response.status_code == 200
+            body = response.json()
+            assert body['model'] == 'manual-web'
+            assert body['choices'][0]['message']['content'] == 'handled on workstation'
+            assert body['routing']['strategy'] == 'fixed'
+            assert [attempt['submission'] for attempt in body['routing']['attempts']] == [
+                'not_submitted', 'completed']
     asyncio.run(run())
 
 def test_queue_deadline_no_submission():

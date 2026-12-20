@@ -9,6 +9,12 @@ HTML = """<!doctype html>
 <label class="inline"><input id="showtoken" type="checkbox"> Show token</label>
 <button id="refresh">Refresh providers</button><p id="status" role="status"></p>
 <section><h2>Providers</h2><pre id="providers">Not loaded</pre><p id="availability"></p></section>
+<section><h2>Manual fallback</h2><p>Only requests explicitly routed to <code>manual-web</code> appear here. Copy the prompt into an AI website in your browser, then paste its finished answer below. No automatic AI-provider access.</p>
+<button id="manualnext">Check manual queue</button><p id="manualstatus" role="status">No request loaded</p>
+<label>Prompt to copy <textarea id="manualprompt" rows="6" readonly></textarea></label>
+<button id="copymanual">Copy prompt</button>
+<label>Answer from browser AI <textarea id="manualanswer" rows="6"></textarea></label>
+<button id="submitmanual">Return answer to waiting client</button></section>
 <section><h2>Request</h2><label>Strategy <select id="strategy"><option>fixed</option><option>first_available</option><option>fallback</option><option>priority</option></select></label>
 <label>Model <select id="model"></select></label>
 <label>Ordered model IDs (comma-separated, alternatives only for fallback) <input id="order" placeholder="deepseek-web,gemini-web"></label>
@@ -30,6 +36,7 @@ JS = r"""
 const el = id => document.getElementById(id);
 let pending = false;
 let lastRequest = null;
+let manualJob = null;
 const show = (id, value) => { el(id).textContent = String(value ?? ''); };
 async function call(path, options = {}) {
     const headers = {'Authorization': 'Bearer ' + el('token').value};
@@ -108,9 +115,14 @@ async function build() {
 }
 async function send() {
     if (pending) return;
-    let request;
-    try { request = await build(); } catch(e) { show('summary',e.message); return; }
     pending = true; el('send').disabled = true; el('clear').disabled = true;
+    let request;
+    try { request = await build(); }
+    catch(e) {
+        show('summary',e.message); pending=false;
+        el('send').disabled=false; el('clear').disabled=false;
+        return;
+    }
     lastRequest = request;
     show('request',JSON.stringify(request,null,2)); show('response',''); show('answer','');
     show('summary','Request pending; do not retry.');
@@ -131,6 +143,32 @@ async function copy(value) {
     try { await navigator.clipboard.writeText(value); show('status','Copied'); }
     catch { show('status','Clipboard unavailable; select text manually'); }
 }
+async function loadManual() {
+    el('manualnext').disabled = true;
+    try {
+        const {res,data} = await call('/operator/manual/next');
+        if (res.status === 204) {
+            manualJob = null; show('manualprompt',''); show('manualstatus','Queue empty'); return;
+        }
+        if (!res.ok) throw Error(data.error?.message || 'HTTP '+res.status);
+        manualJob = data; show('manualprompt',data.prompt); show('manualanswer','');
+        show('manualstatus','Request '+data.id+' is ready. Copy it to your browser AI; do not reload this page until answered.');
+    } catch(e) { show('manualstatus',e.message); }
+    finally { el('manualnext').disabled = false; }
+}
+async function submitManual() {
+    if (!manualJob) { show('manualstatus','Load a request first'); return; }
+    const answer = el('manualanswer').value;
+    if (!answer.trim()) { show('manualstatus','Paste the completed answer first'); return; }
+    el('submitmanual').disabled = true;
+    try {
+        const {res,data} = await call('/operator/manual/answer',{method:'POST',body:JSON.stringify({id:manualJob.id,answer})});
+        if (!res.ok) throw Error(data.error?.message || 'HTTP '+res.status);
+        show('manualstatus','Answer returned to waiting client'); manualJob = null;
+        show('manualprompt',''); show('manualanswer','');
+    } catch(e) { show('manualstatus',e.message); }
+    finally { el('submitmanual').disabled = false; }
+}
 el('strategy').addEventListener('change',sync);
 el('showtoken').addEventListener('change',()=>{ el('token').type = el('showtoken').checked ? 'text' : 'password'; });
 el('refresh').addEventListener('click',refresh);
@@ -149,6 +187,9 @@ el('copycurl').addEventListener('click',async ()=>{
         copy('curl '+q(location.origin+'/v1/chat/completions')+' -H '+q('Authorization: Bearer YOUR_GATEWAY_TOKEN')+' -H '+q('Content-Type: application/json')+' --data-binary '+q(JSON.stringify(req)));
     } catch(e){show('status',e.message);}
 });
+el('manualnext').addEventListener('click',loadManual);
+el('copymanual').addEventListener('click',()=>manualJob ? copy(el('manualprompt').value) : show('manualstatus','Load a request first'));
+el('submitmanual').addEventListener('click',submitManual);
 sync();
 """
 

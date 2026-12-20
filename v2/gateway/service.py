@@ -65,7 +65,10 @@ class ProviderSlot:
                 raise GatewayError('provider_paused', 'Provider paused; inspect and restart gateway', submission='not_submitted')
             if require_working and not self.working():
                 raise GatewayError('provider_unverified', 'Provider is not currently verified', submission='not_submitted')
-            budget = self.settings.response_timeout + 90
+            budget = max(
+                self.settings.response_timeout + 90,
+                getattr(self.adapter, 'timeout', 0),
+            )
             if total_deadline is not None:
                 budget = min(budget, total_deadline - asyncio.get_running_loop().time())
             if budget <= 0 or (deadline is not None and asyncio.get_running_loop().time() >= deadline):

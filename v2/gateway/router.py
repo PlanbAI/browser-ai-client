@@ -76,7 +76,11 @@ class Router:
         meta['strategy'] = route.strategy
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.settings.queue_timeout
-        total_deadline = deadline + self.settings.response_timeout + 90
+        execution_budget = max(
+            [self.settings.response_timeout + 90]
+            + [getattr(self.slots[key].adapter, 'timeout', 0) for key in order]
+        )
+        total_deadline = deadline + execution_budget
         remaining = list(order)
         def fail(exc):
             exc.routing = meta
@@ -121,7 +125,16 @@ class Router:
                     answer = await self.slots[key].ask(prompt, deadline=deadline, total_deadline=total_deadline, attachments=attachments)
                 except GatewayError as exc:
                     meta['attempts'].append({'model': key, 'code': exc.code, 'submission': exc.submission})
-                    if route.strategy == 'fixed' or exc.submission != 'not_submitted' or not remaining:
+                    manual_fallback = (
+                        self.settings.enable_manual_fallback
+                        and not attachments
+                        and key != 'manual-web'
+                        and 'manual-web' in self.slots
+                        and exc.submission == 'not_submitted'
+                    )
+                    if manual_fallback and 'manual-web' not in remaining:
+                        remaining.append('manual-web')
+                    if (route.strategy == 'fixed' and not manual_fallback) or exc.submission != 'not_submitted' or not remaining:
                         raise fail(exc)
                     continue
                 meta['attempts'].append({'model': key, 'code': 'ok', 'submission': 'completed'})
