@@ -1,0 +1,18 @@
+services:
+  worker-tls:
+    image: browser-ai-gateway:2.0.0
+    entrypoint: [python, -m, gateway.tls_proxy]
+    init: true
+    restart: unless-stopped
+    depends_on:
+      ai-gateway:
+        condition: service_healthy
+    volumes:
+      - profiles:/data:ro
+    networks:
+      - clients
+    ports:
+      - "127.0.0.1:18443:8443"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    stop_grace_period: 10s

@@ -22,7 +22,7 @@ docker compose exec -T -e "CERT_IP=$ip" ai-gateway sh -eu -c '
         -keyout /data/tls/gateway-key.pem \
         -out /data/tls/gateway-cert.pem \
         -subj "/CN=$CERT_IP" \
-        -addext "subjectAltName=IP:$CERT_IP" \
+        -addext "subjectAltName=IP:$CERT_IP,IP:127.0.0.1,DNS:localhost" \
         -addext "basicConstraints=critical,CA:TRUE" \
         -addext "keyUsage=critical,digitalSignature,keyEncipherment,keyCertSign"
     chmod 600 /data/tls/gateway-key.pem

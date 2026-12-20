@@ -178,20 +178,20 @@ If local port 8000 is occupied, map another local port, e.g. `-L 127.0.0.1:18000
 
 Verification: 75 offline tests passed, including local Chromium E2E of /test against fake adapters (Show token checkbox without persistence, invalid token/model, empty catalog, routing controls, queue_full, timeout, malicious HTML rendering, no token in HTML). Target Docker build/run, cross-container client acceptance, SSH tunnel acceptance and container health were verified on VM 102; see STATUS.md.
 
-## 8a. Central LAN API and Windows browser worker
+## 8a. Central gateway and Windows browser worker
 
-The VM gateway remains the only client-facing API/router. Normal LAN clients use its TLS endpoint; the Windows worker is a provider only and does not expose a local API or listen for inbound connections.
+The VM gateway remains the only client-facing API/router. The Windows worker is a provider only and does not expose an API or listen for inbound connections. A small TLS passthrough proxy forwards encrypted worker/API traffic to the same central gateway; internal Docker clients keep using `http://ai-gateway:8000/v1`.
 
-On the VM, set `LAN_BIND_ADDRESS` to the verified private address and configure `WINDOWS_WORKER_PROVIDERS` plus a separate random `WINDOWS_WORKER_TOKEN` (at least 32 characters) in the protected `.env`. Create a self-signed private-address TLS certificate and start only the LAN override:
+For the worker’s loopback-SSH mode, on the VM create a self-signed certificate for its private address plus `localhost`, and enable the loopback-only TLS proxy:
 
 ```sh
-./scripts/create-lan-cert.sh 10.80.0.2
-docker compose -f compose.yaml -f compose.lan-access.yaml up -d ai-gateway
+sh ./scripts/create-lan-cert.sh 10.80.0.2
+docker compose -f compose.yaml -f compose.worker-tls.yaml up -d ai-gateway worker-tls
 ```
 
-Replace the example address with the actual private VM address. API URL becomes `https://10.80.0.2:18000/v1`; clients need to trust the gateway certificate. The default `compose.yaml` still publishes no API port. Do not bind to a public address or open a public firewall rule.
+The proxy binds only to VM loopback at port 18443. Do not use the LAN override unless direct LAN routing is verified and LAN client access is separately intended. That override binds the same TLS proxy to the configured private address only; it does not change the gateway’s internal HTTP listener.
 
-Copy the **public** `/data/tls/gateway-cert.pem` to the Windows worker using the existing authenticated SSH access (one-time file transfer; this is not an API tunnel). The private key remains inside the protected `/data` volume and is readable only by the gateway container account. Create `.env.windows-worker` from `.env.windows-worker.example`; set the same worker token, WSS URL, certificate path, enabled provider list, and Chrome profile. Install/sync the project dependencies, close all Chrome windows, then run `run-windows-worker.ps1`. The worker connects outbound over WSS, advertises its providers, and re-connects after network loss. Server model aliases include `deepseek-windows-web`, `gemini-windows-web`, etc.; server-browser aliases retain their existing names such as `deepseek-web`.
+Copy the **public** `/data/tls/gateway-cert.pem` and a separately generated 32+ character worker token to the Windows machine through the existing authenticated SSH alias. Keep the private key in `/data`. On Windows start a loopback-only SSH forward to VM loopback port 18443 (for example `ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18001:127.0.0.1:18443 bot-hosting`). Create `.env.windows-worker` from `.env.windows-worker.example`, configure the token, WSS URL `wss://localhost:18001/workers/v1/connect`, certificate path, provider list and Chrome profile. Install/sync dependencies, ensure Chrome is closed, then run `run-windows-worker.ps1`. The worker connects outbound over WSS through the encrypted SSH transport and reconnects after network loss. Model aliases include `deepseek-windows-web` and `gemini-windows-web`; VM browser aliases retain names such as `deepseek-web`.
 
 The worker token is separate from `GATEWAY_TOKEN`. Never put either token in a URL, source file, log, or chat. While using the worker, Chrome is controlled by Playwright and its selected profile is exclusively in use. The worker does not enumerate or read unrelated tabs/history. It may open a fresh provider page for a request. Manual login/challenge handling remains with the operator.
 
