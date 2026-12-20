@@ -121,13 +121,18 @@ async def wait_response(page, provider, timeout, *, done_at_start=False):
 
 
 class BrowserAdapter:
-    def __init__(self, name, provider: Provider, settings):
+    def __init__(self, name, provider: Provider, settings, shared_session=None):
         self.name, self.provider, self.settings = name, provider, settings
         self.capabilities = provider.capabilities
         self.context = self.playwright = None
+        self.shared_session = shared_session
 
     async def start(self):
         if self.context is not None:
+            return
+        if self.shared_session is not None:
+            await self.shared_session.start()
+            self.context = self.shared_session.context
             return
         self.settings.profile_root.mkdir(parents=True, exist_ok=True, mode=0o700)
         profile = self.settings.profile_root / self.name
@@ -147,6 +152,10 @@ class BrowserAdapter:
             raise
 
     async def close(self):
+        if self.shared_session is not None:
+            self.context = self.playwright = None
+            await self.shared_session.close()
+            return
         ctx, pw = self.context, self.playwright
         self.context = self.playwright = None
         try:
@@ -221,3 +230,46 @@ class BrowserAdapter:
                     await page.close()
                 except PlaywrightError:
                     pass
+
+
+class SharedChromeSession:
+    """Dedicated Windows Chrome profile shared by the serialized workstation worker."""
+
+    def __init__(self, user_data_dir, profile_directory='Default', sandbox=False):
+        self.user_data_dir = user_data_dir
+        self.profile_directory = profile_directory
+        self.sandbox = sandbox
+        self.context = self.playwright = None
+        self._start_lock = asyncio.Lock()
+
+    async def start(self):
+        if self.context is not None:
+            return
+        async with self._start_lock:
+            if self.context is not None:
+                return
+            if not self.user_data_dir.is_dir():
+                raise PlaywrightError('Configured Chrome user data directory does not exist')
+            self.playwright = await async_playwright().start()
+            try:
+                self.context = await self.playwright.chromium.launch_persistent_context(
+                    str(self.user_data_dir), channel='chrome', headless=False,
+                    chromium_sandbox=self.sandbox,
+                    viewport={'width': 1280, 'height': 800}, locale='en-US',
+                    accept_downloads=False, timeout=30000,
+                    args=[f'--profile-directory={self.profile_directory}'],
+                )
+                self.context.set_default_timeout(10000)
+            except BaseException:
+                await self.close()
+                raise
+
+    async def close(self):
+        ctx, pw = self.context, self.playwright
+        self.context = self.playwright = None
+        try:
+            if ctx:
+                await ctx.close()
+        finally:
+            if pw:
+                await pw.stop()

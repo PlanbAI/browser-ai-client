@@ -19,7 +19,13 @@ sleep 1
 kill -0 "$xp"
 case "${1:-}" in
   api)
-    python -m uvicorn gateway.api:create_app --factory --host 0.0.0.0 --port 8000 --workers 1 --no-access-log --limit-concurrency 32 & bp=$!
+    if [ -n "${GATEWAY_TLS_CERT:-}" ] || [ -n "${GATEWAY_TLS_KEY:-}" ]; then
+      : "${GATEWAY_TLS_CERT:?Set both GATEWAY_TLS_CERT and GATEWAY_TLS_KEY}"
+      : "${GATEWAY_TLS_KEY:?Set both GATEWAY_TLS_CERT and GATEWAY_TLS_KEY}"
+      python -m uvicorn gateway.api:create_app --factory --host 0.0.0.0 --port 8000 --workers 1 --no-access-log --limit-concurrency 32 --ws-max-size 37748736 --ssl-certfile "$GATEWAY_TLS_CERT" --ssl-keyfile "$GATEWAY_TLS_KEY" & bp=$!
+    else
+      python -m uvicorn gateway.api:create_app --factory --host 0.0.0.0 --port 8000 --workers 1 --no-access-log --limit-concurrency 32 --ws-max-size 37748736 & bp=$!
+    fi
     ;;
   login)
     : "${LOGIN_PROVIDER:?Set LOGIN_PROVIDER}"

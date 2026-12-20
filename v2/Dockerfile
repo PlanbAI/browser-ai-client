@@ -4,7 +4,7 @@ WORKDIR /app
 COPY pyproject.toml ./
 COPY gateway ./gateway
 RUN pip install --no-cache-dir . && python -m playwright install --with-deps chromium \
-    && apt-get update && apt-get install -y --no-install-recommends xvfb xauth x11vnc novnc websockify openbox util-linux \
+    && apt-get update && apt-get install -y --no-install-recommends xvfb xauth x11vnc novnc websockify openbox util-linux openssl \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 10001 gateway \
     && mkdir -p /data/profiles && chown -R gateway:gateway /data && chmod 700 /data /data/profiles

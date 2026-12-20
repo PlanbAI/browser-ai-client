@@ -20,13 +20,16 @@ class ProviderSlot:
         self.last_probe = None
 
     def working(self):
-        return self.state == 'READY' and self.last_success is not None and time.time() - self.last_success <= self.settings.health_ttl
+        remote_connected = getattr(self.adapter, 'connected', True)
+        return (remote_connected and self.state == 'READY' and self.last_success is not None
+                and time.time() - self.last_success <= self.settings.health_ttl)
 
     def free(self):
         return self.working() and self.pending == 0 and not self.lock.locked()
 
     def eligible(self):
-        return self.state in {'UNVERIFIED', 'READY'}
+        return (getattr(self.adapter, 'connected', True)
+                and self.state in {'UNVERIFIED', 'READY', 'WORKER_OFFLINE', 'WORKER_DISCONNECTED'})
 
     def available(self):
         return self.eligible() and self.pending == 0 and not self.lock.locked()
@@ -39,13 +42,16 @@ class ProviderSlot:
         elif self.lock.locked() and working:
             state = 'BUSY'
         queued = max(0, self.pending - int(self.lock.locked()))
-        return {'state': state, 'status': state, 'enabled': True, 'implemented': True, 'verified': working,
-                'working': working, 'free': self.free(), 'routable': self.eligible(), 'busy': self.lock.locked(),
-                'queued': queued, 'queue_size': queued,
-                'last_error': self.last_error, 'completed': self.completed,
-                'last_success': self.last_success, 'last_check': self.last_check,
-                'last_probe': self.last_probe,
-                'freshness_seconds': self.settings.health_ttl}
+        result = {'state': state, 'status': state, 'enabled': True, 'implemented': True, 'verified': working,
+                  'working': working, 'free': self.free(), 'routable': self.eligible(), 'busy': self.lock.locked(),
+                  'queued': queued, 'queue_size': queued,
+                  'last_error': self.last_error, 'completed': self.completed,
+                  'last_success': self.last_success, 'last_check': self.last_check,
+                  'last_probe': self.last_probe,
+                  'freshness_seconds': self.settings.health_ttl}
+        if hasattr(self.adapter, 'connected'):
+            result['worker_connected'] = self.adapter.connected
+        return result
 
     async def ask(self, prompt, *, deadline=None, total_deadline=None, require_working=False, attachments=()):
         if self.pending >= self.settings.max_pending + 1:

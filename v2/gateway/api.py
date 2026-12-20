@@ -9,7 +9,7 @@ import uuid
 from contextlib import asynccontextmanager
 from typing import Literal
 from urllib.parse import quote
-from fastapi import FastAPI, Request, Depends, Header
+from fastapi import FastAPI, Request, Depends, Header, WebSocket
 from fastapi.responses import JSONResponse, Response
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict, Field
@@ -24,6 +24,8 @@ from .router import Router, Routing
 from .console import install_console
 from .status_store import StatusStore
 from .manual import ManualAdapter
+from .worker_hub import WindowsWorkerAdapter, WindowsWorkerHub
+from .paid_api import OpenAIAPIAdapter
 
 
 class Message(BaseModel):
@@ -108,10 +110,34 @@ def create_app(settings=None, adapters=None):
     cfg = settings or Settings.load()
     if set(cfg.providers) - PROVIDERS.keys():
         raise RuntimeError('Unknown ENABLED_WEB_PROVIDERS value')
+    if set(cfg.windows_worker_providers) - PROVIDERS.keys():
+        raise RuntimeError('Unknown WINDOWS_WORKER_PROVIDERS value')
     adapters = adapters if adapters is not None else {name: BrowserAdapter(name, PROVIDERS[name], cfg) for name in cfg.providers}
+    worker_hub = WindowsWorkerHub(cfg.windows_worker_token, cfg.windows_worker_providers)
+    for name in cfg.windows_worker_providers:
+        adapters[name + '-windows'] = WindowsWorkerAdapter(
+            name, worker_hub, PROVIDERS[name].capabilities, cfg.windows_worker_timeout)
+    if cfg.openai_api_enabled:
+        adapters['openai-api'] = OpenAIAPIAdapter(cfg)
     if cfg.enable_manual_fallback and adapters is not None:
         adapters['manual'] = ManualAdapter(cfg.manual_timeout)
-    slots = {name + '-web': ProviderSlot(adapter, cfg) for name, adapter in adapters.items()}
+    adapter_positions = {name: index for index, name in enumerate(adapters)}
+
+    def default_rank(item):
+        name, adapter = item
+        if name.endswith('-windows'):
+            return (0, adapter_positions[name])
+        if name.endswith('-api'):
+            return (2, adapter_positions[name])
+        if name == 'manual':
+            return (3, adapter_positions[name])
+        return (1, adapter_positions[name])
+
+    adapters = dict(sorted(adapters.items(), key=default_rank))
+    slots = {
+        (name if name.endswith('-api') else name + '-web'): ProviderSlot(adapter, cfg)
+        for name, adapter in adapters.items()
+    }
     status_store = StatusStore(cfg.status_path, slots)
     status_store.load()
     for slot in slots.values():
@@ -140,6 +166,11 @@ def create_app(settings=None, adapters=None):
 
     app = FastAPI(title='Browser AI Gateway', version=__version__, lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.worker_hub = worker_hub
+
+    @app.websocket('/workers/v1/connect')
+    async def windows_worker_connect(websocket: WebSocket):
+        await worker_hub.serve(websocket)
 
     async def auth(authorization: str = Header(default='')):
         if not hmac.compare_digest(authorization.encode(), ('Bearer ' + cfg.token).encode()):

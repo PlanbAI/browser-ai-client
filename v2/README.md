@@ -178,6 +178,23 @@ If local port 8000 is occupied, map another local port, e.g. `-L 127.0.0.1:18000
 
 Verification: 75 offline tests passed, including local Chromium E2E of /test against fake adapters (Show token checkbox without persistence, invalid token/model, empty catalog, routing controls, queue_full, timeout, malicious HTML rendering, no token in HTML). Target Docker build/run, cross-container client acceptance, SSH tunnel acceptance and container health were verified on VM 102; see STATUS.md.
 
+## 8a. Central LAN API and Windows browser worker
+
+The VM gateway remains the only client-facing API/router. Normal LAN clients use its TLS endpoint; the Windows worker is a provider only and does not expose a local API or listen for inbound connections.
+
+On the VM, set `LAN_BIND_ADDRESS` to the verified private address and configure `WINDOWS_WORKER_PROVIDERS` plus a separate random `WINDOWS_WORKER_TOKEN` (at least 32 characters) in the protected `.env`. Create a self-signed private-address TLS certificate and start only the LAN override:
+
+```sh
+./scripts/create-lan-cert.sh 10.80.0.2
+docker compose -f compose.yaml -f compose.lan-access.yaml up -d ai-gateway
+```
+
+Replace the example address with the actual private VM address. API URL becomes `https://10.80.0.2:18000/v1`; clients need to trust the gateway certificate. The default `compose.yaml` still publishes no API port. Do not bind to a public address or open a public firewall rule.
+
+Copy the **public** `/data/tls/gateway-cert.pem` to the Windows worker using the existing authenticated SSH access (one-time file transfer; this is not an API tunnel). The private key remains inside the protected `/data` volume and is readable only by the gateway container account. Create `.env.windows-worker` from `.env.windows-worker.example`; set the same worker token, WSS URL, certificate path, enabled provider list, and Chrome profile. Install/sync the project dependencies, close all Chrome windows, then run `run-windows-worker.ps1`. The worker connects outbound over WSS, advertises its providers, and re-connects after network loss. Server model aliases include `deepseek-windows-web`, `gemini-windows-web`, etc.; server-browser aliases retain their existing names such as `deepseek-web`.
+
+The worker token is separate from `GATEWAY_TOKEN`. Never put either token in a URL, source file, log, or chat. While using the worker, Chrome is controlled by Playwright and its selected profile is exclusively in use. The worker does not enumerate or read unrelated tabs/history. It may open a fresh provider page for a request. Manual login/challenge handling remains with the operator.
+
 ## 9. Operator-mediated manual fallback (opt-in)
 
 For temporary recovery when a server browser provider is unavailable **before**

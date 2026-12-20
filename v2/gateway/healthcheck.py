@@ -12,7 +12,9 @@ async def probe_due_slots(slots, interval, *, now=None):
     """Run at most one probe for each due, idle web-provider slot."""
     now = time.time() if now is None else now
     for model, slot in slots.items():
-        if model == 'manual-web' or slot.pending or slot.lock.locked():
+        if (model == 'manual-web' or not getattr(slot.adapter, 'health_probe_enabled', True)
+                or not getattr(slot.adapter, 'connected', True)
+                or slot.pending or slot.lock.locked()):
             continue
         if slot.last_probe is not None and now - slot.last_probe < interval:
             continue

@@ -1,0 +1,7 @@
+services:
+  ai-gateway:
+    ports:
+      - "${LAN_BIND_ADDRESS:?Set LAN_BIND_ADDRESS to the VM private IPv4 address}:${LAN_API_PORT:-18000}:8000"
+    environment:
+      GATEWAY_TLS_CERT: /data/tls/gateway-cert.pem
+      GATEWAY_TLS_KEY: /data/tls/gateway-key.pem
