@@ -62,6 +62,12 @@ class Router:
         if unsupported:
             order = [key for key in order if key not in unsupported]
         if not order:
+            manual_key = 'manual-web'
+            if (strategy != 'fixed' and self.settings.enable_manual_fallback
+                    and manual_key in self.slots
+                    and set(required_capabilities).issubset(
+                        getattr(self.slots[manual_key].adapter, 'capabilities', ()))):
+                return route, [manual_key]
             raise GatewayError('unsupported_capability', 'No routing candidate supports the required capabilities', 400, submission='not_submitted')
         return route, order
 
@@ -100,6 +106,12 @@ class Router:
                             meta['attempts'].append({'model': key, 'code': 'provider_unavailable', 'submission': 'not_submitted'})
                             remaining.remove(key)
                 if not eligible:
+                    manual_key = 'manual-web'
+                    if (route.strategy != 'fixed' and self.settings.enable_manual_fallback
+                            and manual_key in self.slots and manual_key not in remaining
+                            and not any(item['model'] == manual_key for item in meta['attempts'])):
+                        remaining.append(manual_key)
+                        continue
                     raise fail(GatewayError('no_available_provider', 'No eligible provider', submission='not_submitted'))
                 if route.strategy == 'first_available' or route.skip_busy:
                     choices = [k for k in eligible if self.slots[k].available()]

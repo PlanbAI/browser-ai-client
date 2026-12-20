@@ -218,6 +218,51 @@ def test_opt_in_fixed_request_safely_falls_back_to_manual_operator():
     asyncio.run(run())
 
 
+def test_auto_uses_manual_when_all_listed_providers_are_paused():
+    async def run():
+        from gateway.manual import ManualAdapter
+        cfg = Settings(TOKEN, enable_manual_fallback=True, manual_timeout=2)
+        first = Fake(error=GatewayError('auth_required', 'paused', submission='not_submitted'))
+        manual = ManualAdapter(timeout=2)
+        slots = {A: ProviderSlot(first, cfg), 'manual-web': ProviderSlot(manual, cfg)}
+        slots[A].state = 'UI_CHANGED'
+        router = Router(slots, cfg)
+        request = asyncio.create_task(
+            router.ask('auto', Routing(strategy='first_available', order=[A]), 'prompt', 'r'))
+        job = None
+        for _ in range(50):
+            job = await manual.next_job()
+            if job:
+                break
+            await asyncio.sleep(.01)
+        assert job and job['prompt'] == 'prompt'
+        manual.complete(job['id'], 'operator answer')
+        selected, answer, meta = await request
+        assert (selected, answer) == ('manual-web', 'operator answer')
+        assert meta['attempts'][-1] == {
+            'model': 'manual-web', 'code': 'ok', 'submission': 'completed'
+        }
+        assert first.calls == []
+    asyncio.run(run())
+
+
+def test_auto_does_not_send_unknown_provider_request_to_manual():
+    async def run():
+        from gateway.manual import ManualAdapter
+        cfg = Settings(TOKEN, enable_manual_fallback=True, manual_timeout=2)
+        unknown = Fake(error=GatewayError('submission_unknown', 'unknown', submission='unknown'))
+        manual = ManualAdapter(timeout=2)
+        slots = {A: ProviderSlot(unknown, cfg), 'manual-web': ProviderSlot(manual, cfg)}
+        router = Router(slots, cfg)
+        with pytest.raises(GatewayError) as err:
+            await router.ask('auto', Routing(strategy='first_available', order=[A]),
+                             'prompt', 'r')
+        assert err.value.code == 'submission_unknown'
+        assert err.value.submission == 'unknown'
+        assert await manual.next_job() is None
+    asyncio.run(run())
+
+
 def test_manual_operator_can_download_attachment_before_answering():
     async def run():
         operator_headers = {'X-Manual-Operator-Token': '1111'}

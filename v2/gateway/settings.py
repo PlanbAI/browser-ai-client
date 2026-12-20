@@ -22,6 +22,8 @@ class Settings:
     enable_manual_fallback: bool = False
     manual_timeout: float = 240
     manual_operator_token: str = ''
+    enable_health_probes: bool = False
+    health_probe_interval: float = 86400
 
     @classmethod
     def load(cls):
@@ -44,13 +46,17 @@ class Settings:
                      status_path=Path(os.getenv('STATUS_PATH', '/data/provider-status.json')),
                      enable_manual_fallback=os.getenv('ENABLE_MANUAL_FALLBACK', '0') == '1',
                      manual_timeout=float(os.getenv('MANUAL_TIMEOUT', '240')),
-                     manual_operator_token=os.getenv('MANUAL_OPERATOR_TOKEN', ''))
+                     manual_operator_token=os.getenv('MANUAL_OPERATOR_TOKEN', ''),
+                     enable_health_probes=os.getenv('ENABLE_HEALTH_PROBES', '1') == '1',
+                     health_probe_interval=float(os.getenv('HEALTH_PROBE_INTERVAL', '86400')))
         if config.browser_channel not in {'', 'chrome'}:
             raise RuntimeError('Invalid browser channel')
         if not (1 <= config.max_pending <= 100 and 1 <= config.max_prompt_chars <= 1000000 and 1 <= config.response_timeout <= 1800 and 1 <= config.queue_timeout <= 1800 and 1 <= config.manual_timeout <= 86400):
             raise RuntimeError('Invalid gateway limits')
         if config.manual_operator_token and len(config.manual_operator_token) > 256:
             raise RuntimeError('Invalid manual operator token')
+        if not 60 <= config.health_probe_interval <= 604800:
+            raise RuntimeError('Invalid provider health probe interval')
         if not 1 <= config.health_ttl <= 86400 or config.default_strategy not in {'first_available', 'priority'}:
             raise RuntimeError('Invalid routing settings')
         return config

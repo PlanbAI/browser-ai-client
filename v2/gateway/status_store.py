@@ -35,6 +35,7 @@ class StatusStore:
                 slot.state = state
                 slot.last_success = last_success
                 slot.last_check = saved.get('last_check') if isinstance(saved.get('last_check'), (int, float)) else None
+                slot.last_probe = saved.get('last_probe') if isinstance(saved.get('last_probe'), (int, float)) else None
                 slot.last_error = saved.get('last_error') if isinstance(saved.get('last_error'), str) else None
         except FileNotFoundError:
             pass
@@ -47,7 +48,8 @@ class StatusStore:
         tmp = None
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            data = {name: {key: getattr(slot, key) for key in ('state', 'last_success', 'last_check', 'last_error')}
+            data = {name: {key: getattr(slot, key) for key in
+                           ('state', 'last_success', 'last_check', 'last_error', 'last_probe')}
                     for name, slot in self.slots.items()}
             fd, tmp = tempfile.mkstemp(prefix='.provider-status-', dir=self.path.parent)
             if hasattr(os, 'fchmod'):

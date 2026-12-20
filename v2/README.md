@@ -119,7 +119,7 @@ print(response.choices[0].message.content)
 | GET | /providers | Готовность/очередь/последняя безопасная ошибка, включая disabled и not-implemented диагностику; требует токен |
 | GET | /test | Встроенная Test Console (данные только через защищённый API) |
 
-Все API endpoints кроме `/health` требуют `Authorization: Bearer ...`; оболочка `/test` и её статические assets не содержат данных и получают их только через защищённые API-вызовы. Очередь: максимум один активный + `MAX_PENDING` ожидающих на провайдера; ожидание ограничено `QUEUE_TIMEOUT`. При `queue_full`/`queue_timeout` отправка не производилась. При `response_timeout`/`submission_unknown` ответ или отправка неизвестны; не повторять автоматически. При `AUTH_REQUIRED`, `CHALLENGE_REQUIRED`, `RATE_LIMITED`, `UI_CHANGED` и неоднозначных сбоях провайдер приостанавливается до ручной проверки и перезапуска шлюза. Статусы и очередь пока не переживают рестарт; повторять прерванные запросы автоматически нельзя. Никакого скрытого failover или платного API.
+Все API endpoints кроме `/health` требуют `Authorization: Bearer ...`; оболочка `/test` и её static assets не содержат данных и получают их только через защищённые API-вызовы. Очередь: максимум один активный + `MAX_PENDING` ожидающих на провайдера; ожидание ограничено `QUEUE_TIMEOUT`. При `queue_full`/`queue_timeout` отправка не производилась. При `response_timeout`/`submission_unknown` ответ или отправка неизвестны; исходный запрос не повторяется и не передаётся оператору. Ошибки, требующие проверки, приостанавливают провайдера. Безопасные статусы и время последнего теста сохраняются в `/data/provider-status.json`; очередь запросов после рестарта теряется.
 
 ## 4. Безопасность и ограничения
 
@@ -151,7 +151,11 @@ See [REQUIREMENTS.md](REQUIREMENTS.md) for cross-container access, Test Console,
 
 ## 7. Routing and availability (implementation checkpoint)
 
-Automatic routing may select an enabled, unverified or stale provider for a real request; no background prompts are sent. `working` and `free` remain confirmed-success lists, while `/v1/models/available?mode=routable` and `/providers` `routable` indicate eligibility, not proven health. The default confirmation freshness is 24 hours. Safe status metadata is stored in `/data/provider-status.json`; paused failures persist across restarts. After manually resolving a problem, an authenticated `POST /providers/{model}/reset` marks that provider unverified without submitting a prompt. Never reset merely to retry an ambiguous submission. Perplexity sign-up requests are reported as authentication failures, not answers.
+Automatic routing may attempt an enabled, unverified or stale provider with the caller's actual request. It tries candidates in order only after a confirmed pre-submission failure; an unknown outcome stops routing. With `ENABLE_MANUAL_FALLBACK=1`, if no candidate can be attempted or all candidates fail before submission, the request is sent to the operator queue. This never applies after `submission=unknown`.
+
+Daily health probes are enabled by default when settings are loaded (`ENABLE_HEALTH_PROBES=1`); `HEALTH_PROBE_INTERVAL=86400` sets the default rolling 24-hour interval. The gateway sends each enabled web provider the fixed prompt `Reply with exactly: OK`, never user content. A successful response marks that provider ready; a safe failure updates its state. An uncertain probe is not repeated until the next interval. Tests skip a busy provider and exclude `manual-web`. `last_probe` is persisted in `/data/provider-status.json`. Set `ENABLE_HEALTH_PROBES=0` to disable. These are real browser-provider requests and may consume provider quota.
+
+`working` and `free` remain confirmed-success lists, while `/v1/models/available?mode=routable` and `/providers` `routable` indicate eligibility, not proven health. The default confirmation freshness is 24 hours. After manually resolving a problem, an authenticated `POST /providers/{model}/reset` marks that provider unverified without submitting a prompt. Never reset merely to replay an ambiguous user submission. Perplexity sign-up requests are reported as authentication failures, not answers.
 
 Concrete model with no routing object remains fixed. For automatic selection use model=auto. Examples of request bodies:
 
@@ -160,7 +164,7 @@ Concrete model with no routing object remains fixed. For automatic selection use
 - Preferred with fallback: model=deepseek-web, routing={"strategy":"fallback","order":["gemini-web"]}.
 - Priority: model=auto, routing={"strategy":"priority","order":["gemini-web","deepseek-web"],"skip_busy":true}.
 
-Include the usual messages array; OpenAI SDK callers pass routing via extra_body. Automatic candidates need a recent successful fixed-model request (explicitly authorized by operator), not merely a successful login. After restart readiness is unverified. HEALTH_TTL controls age of last success; no hidden prompt probes. The enabled catalog /v1/models differs from /v1/models/available?mode=working or mode=free. /providers includes disabled and not-yet-implemented adapters. Automatic retries after uncertain submission are forbidden.
+Include the usual messages array; OpenAI SDK callers pass routing via extra_body. A daily provider health probe or successful user request can establish readiness. After restart, persisted readiness is retained only until `HEALTH_TTL` expires. The enabled catalog `/v1/models` differs from `/v1/models/available?mode=working` or `mode=free`. `/providers` includes disabled and not-yet-implemented adapters. Automatic retries after uncertain submission are forbidden.
 
 ## 8. Test Console and workstation access (implementation checkpoint)
 

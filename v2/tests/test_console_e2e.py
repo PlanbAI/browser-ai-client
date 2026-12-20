@@ -17,6 +17,7 @@ from playwright.async_api import async_playwright
 
 from gateway.api import create_app
 from gateway.errors import GatewayError
+from gateway.manual import ManualAdapter
 from gateway.settings import Settings
 
 TOKEN = 'e' * 32
@@ -93,7 +94,8 @@ async def wait_text(page, selector, text, starts=False, timeout=5000):
 
 def test_manual_console_receives_request():
     async def run():
-        app = create_app(Settings(TOKEN, enable_manual_fallback=True, manual_timeout=60), {})
+        manual = ManualAdapter(timeout=120)
+        app = create_app(Settings(TOKEN, manual_timeout=120), {'manual': manual})
         async with serve(app) as base:
             async with async_playwright() as pw:
                 browser = await chromium_launch(pw)
@@ -103,17 +105,19 @@ def test_manual_console_receives_request():
                     page.on('pageerror', lambda error: page_errors.append(str(error)))
                     await page.goto(base + '/test')
                     await page.fill('#token', TOKEN)
-                    async with httpx.AsyncClient(base_url=base, headers=H, timeout=15) as client:
+                    async with httpx.AsyncClient(base_url=base, headers=H, timeout=90) as client:
                         completion = asyncio.create_task(client.post('/v1/chat/completions', json={
                             'model': 'manual-web',
                             'messages': [{'role': 'user', 'content': 'queued prompt'}],
                         }))
-                        await asyncio.sleep(.2)
-                        for _ in range(50):
-                            await page.click('#manualnext')
-                            if await page.input_value('#manualprompt'):
+                        for _ in range(500):
+                            if manual._queue.qsize():
                                 break
-                            await asyncio.sleep(.1)
+                            await asyncio.sleep(.01)
+                        assert manual._queue.qsize() == 1
+                        await page.click('#manualnext')
+                        await page.wait_for_function(
+                            "document.querySelector('#manualprompt').value === 'queued prompt'")
                         assert await page.input_value('#manualprompt') == 'queued prompt', (
                             await page.text_content('#manualstatus'), page_errors
                         )
@@ -130,8 +134,9 @@ def test_manual_console_receives_request():
 
 def test_manual_console_downloads_queued_attachment():
     async def run():
-        app = create_app(Settings(TOKEN, enable_manual_fallback=True, manual_timeout=60,
-                                  manual_operator_token='1111'), {})
+        manual = ManualAdapter(timeout=120)
+        app = create_app(Settings(TOKEN, manual_timeout=120,
+                                  manual_operator_token='1111'), {'manual': manual})
         raw_file = b'%PDF-1.4 manual console file'
         async with serve(app) as base:
             async with async_playwright() as pw:
@@ -140,7 +145,7 @@ def test_manual_console_downloads_queued_attachment():
                     page = await browser.new_page()
                     await page.goto(base + '/test')
                     await page.fill('#manualtoken', '1111')
-                    async with httpx.AsyncClient(base_url=base, headers=H, timeout=15) as client:
+                    async with httpx.AsyncClient(base_url=base, headers=H, timeout=90) as client:
                         completion = asyncio.create_task(client.post('/v1/chat/completions', json={
                             'model': 'manual-web',
                             'messages': [{'role': 'user', 'content': [
@@ -152,12 +157,14 @@ def test_manual_console_downloads_queued_attachment():
                                 }},
                             ]}],
                         }))
-                        await asyncio.sleep(.2)
-                        for _ in range(50):
-                            await page.click('#manualnext')
-                            if await page.locator('#manualattachments button').count():
+                        for _ in range(500):
+                            if manual._queue.qsize():
                                 break
-                            await asyncio.sleep(.1)
+                            await asyncio.sleep(.01)
+                        assert manual._queue.qsize() == 1
+                        await page.click('#manualnext')
+                        await page.wait_for_function(
+                            "document.querySelector('#manualattachments button')")
                         assert await page.locator('#manualattachments button').count() == 1
                         async with page.expect_download() as download_info:
                             await page.click('#manualattachments button')

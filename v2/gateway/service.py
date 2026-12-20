@@ -17,6 +17,7 @@ class ProviderSlot:
         self.completed = 0
         self.last_success = None
         self.last_check = None
+        self.last_probe = None
 
     def working(self):
         return self.state == 'READY' and self.last_success is not None and time.time() - self.last_success <= self.settings.health_ttl
@@ -43,6 +44,7 @@ class ProviderSlot:
                 'queued': queued, 'queue_size': queued,
                 'last_error': self.last_error, 'completed': self.completed,
                 'last_success': self.last_success, 'last_check': self.last_check,
+                'last_probe': self.last_probe,
                 'freshness_seconds': self.settings.health_ttl}
 
     async def ask(self, prompt, *, deadline=None, total_deadline=None, require_working=False, attachments=()):

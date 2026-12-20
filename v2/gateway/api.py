@@ -17,6 +17,7 @@ from .browser import BrowserAdapter
 from .providers import PROVIDERS
 from .settings import Settings
 from .errors import GatewayError
+from .healthcheck import health_probe_loop
 from .service import ProviderSlot
 from .router import Router, Routing
 from .console import install_console
@@ -119,9 +120,17 @@ def create_app(settings=None, adapters=None):
 
     @asynccontextmanager
     async def lifespan(app):
+        probe_task = (asyncio.create_task(health_probe_loop(slots, cfg.health_probe_interval))
+                      if cfg.enable_health_probes else None)
         try:
             yield
         finally:
+            if probe_task is not None:
+                probe_task.cancel()
+                try:
+                    await probe_task
+                except asyncio.CancelledError:
+                    pass
             for slot in slots.values():
                 try:
                     await slot.adapter.close()
