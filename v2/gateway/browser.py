@@ -29,6 +29,55 @@ async def response_snapshot(page, selectors):
     return '', []
 
 
+def accepts_file(accept, mime_type, filename):
+    """Match the HTML accept hint when a provider exposes multiple upload inputs."""
+    tokens = [x.strip().lower() for x in (accept or '').split(',') if x.strip()]
+    if not tokens:
+        return False
+    mime_type = mime_type.lower()
+    suffix = '.' + filename.rsplit('.', 1)[-1].lower() if '.' in filename else ''
+    return any(
+        (token.startswith('.') and token == suffix)
+        or (token.endswith('/*') and mime_type.startswith(token[:-1]))
+        or token == mime_type
+        for token in tokens
+    )
+
+
+async def upload_attachments(page, provider, attachments):
+    """Assign files to matching provider inputs in batches and verify browser state."""
+    inputs = []
+    for selector in provider.file_input:
+        locator = page.locator(selector)
+        for i in range(await locator.count()):
+            item = locator.nth(i)
+            inputs.append((item, await item.get_attribute('accept')))
+    if not inputs:
+        raise GatewayError('ui_changed', 'Provider file upload control was not found', submission='not_submitted')
+
+    groups = {}
+    for attachment in attachments:
+        matching = next((i for i, (_, accept) in enumerate(inputs)
+                         if accepts_file(accept, attachment['mime_type'], attachment['filename'])), None)
+        if matching is None:
+            matching = next((i for i, (_, accept) in enumerate(inputs) if not (accept or '').strip()), None)
+        if matching is None:
+            raise GatewayError('unsupported_attachment_type', 'No provider upload input accepts this attachment type',
+                               400, submission='not_submitted')
+        groups.setdefault(matching, []).append(attachment)
+
+    for index, files in groups.items():
+        locator = inputs[index][0]
+        payload = [{'name': item['filename'], 'mimeType': item['mime_type'], 'buffer': item['buffer']}
+                   for item in files]
+        await locator.set_input_files(payload)
+        actual = await locator.evaluate('(e) => Array.from(e.files, f => ({name:f.name,size:f.size}))')
+        expected = [{'name': item['filename'], 'size': len(item['buffer'])} for item in files]
+        if actual != expected:
+            raise GatewayError('upload_not_confirmed', 'Browser did not retain the selected attachments',
+                               submission='not_submitted')
+
+
 async def check_page(page, provider):
     parsed = urlparse(page.url)
     if parsed.hostname == 'accounts.google.com' or any(x in parsed.path.lower() for x in ('/login', '/signin', '/sign-in', '/auth')):
@@ -137,25 +186,16 @@ class BrowserAdapter:
             if existing.strip():
                 raise GatewayError('ui_changed', 'Composer already contains text')
             await composer.fill(prompt)
-            for attachment in attachments:
-                upload = None
-                for selector in self.provider.file_input:
-                    candidate = page.locator(selector)
-                    if await candidate.count():
-                        upload = candidate.first
-                        break
-                if upload is None:
-                    raise GatewayError('ui_changed', 'Provider file upload control was not found')
-                await upload.set_input_files({
-                    'name': attachment['filename'],
-                    'mimeType': attachment['mime_type'],
-                    'buffer': attachment['buffer'],
-                })
+            if attachments:
+                await upload_attachments(page, self.provider, attachments)
                 await check_page(page, self.provider)
             await check_page(page, self.provider)
             done_at_start = await visible(page, self.provider.done) is not None
-            attempted = True
             send = await visible(page, self.provider.send)
+            if attachments and not send:
+                raise GatewayError('ui_changed', 'Send control not found after attachment upload',
+                                   submission='not_submitted')
+            attempted = True
             if send:
                 await send.click()
             else:

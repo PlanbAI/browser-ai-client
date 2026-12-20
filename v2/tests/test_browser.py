@@ -5,7 +5,7 @@ import shutil
 from pathlib import Path
 import pytest
 from playwright.async_api import async_playwright
-from gateway.browser import wait_response, check_page, response_snapshot
+from gateway.browser import wait_response, check_page, response_snapshot, upload_attachments
 from gateway.errors import GatewayError
 from gateway.providers import Provider, PROVIDERS
 
@@ -101,3 +101,28 @@ def test_chatgpt_partial_answer_is_not_complete():
     asyncio.run(with_page(run, '''<li data-message-role="assistant">
       <div data-assistant-markdown-root>Partial</div>
       <div data-assistant-message-actions><button data-copy-message>Copy</button></div></li>'''))
+
+def test_upload_uses_matching_inputs_and_keeps_multiple_files():
+    async def run(page):
+        provider = Provider('https://fixture.invalid/', ('textarea',), ('.reply',), ('#stop',), ('#done',))
+        attachments = [
+            {'filename':'first.png','mime_type':'image/png','buffer':b'png-one'},
+            {'filename':'second.jpg','mime_type':'image/jpeg','buffer':b'jpg-two'},
+            {'filename':'report.pdf','mime_type':'application/pdf','buffer':b'pdf-three'},
+        ]
+        await upload_attachments(page, provider, attachments)
+        values = await page.locator('input[type="file"]').evaluate_all(
+            '(xs) => xs.map(x => Array.from(x.files, f => f.name))')
+        assert values == [['report.pdf'], ['first.png', 'second.jpg']]
+    asyncio.run(with_page(run, '''<input type="file" accept=".pdf" multiple>
+      <input type="file" accept="image/*" multiple>'''))
+
+def test_upload_rejects_unaccepted_type_before_submission():
+    async def run(page):
+        provider = Provider('https://fixture.invalid/', ('textarea',), ('.reply',), ('#stop',), ('#done',))
+        with pytest.raises(GatewayError) as err:
+            await upload_attachments(page, provider, [
+                {'filename':'script.exe','mime_type':'application/octet-stream','buffer':b'no'}])
+        assert err.value.code == 'unsupported_attachment_type'
+        assert err.value.submission == 'not_submitted'
+    asyncio.run(with_page(run, '<input type="file" accept="image/*">'))
