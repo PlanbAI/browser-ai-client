@@ -1,5 +1,8 @@
 import asyncio
 
+from fastapi.testclient import TestClient
+
+from gateway.api import create_app
 from gateway.errors import GatewayError
 from gateway.healthcheck import PROBE_PROMPT, probe_due_slots
 from gateway.manual import ManualAdapter
@@ -81,3 +84,9 @@ def test_daily_probe_skips_manual_adapter_and_busy_provider():
             slot.lock.release()
 
     asyncio.run(run())
+
+
+def test_enabled_probe_lifespan_starts_and_stops_cleanly():
+    cfg = Settings(TOKEN, enable_health_probes=True)
+    with TestClient(create_app(cfg, {})) as client:
+        assert client.get('/health').status_code == 200
