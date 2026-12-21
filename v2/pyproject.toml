@@ -2,7 +2,7 @@
 name = "browser-ai-gateway"
 version = "2.0.0"
 requires-python = ">=3.11"
-dependencies = ["fastapi==0.128.2", "uvicorn==0.48.0", "playwright==1.57.0", "pydantic==2.13.5", "httpx==0.28.1", "websockets==15.0.1"]
+dependencies = ["fastapi==0.128.2", "uvicorn==0.48.0", "playwright==1.66.0", "pydantic==2.13.5", "httpx==0.28.1", "websockets==15.0.1"]
 
 [project.optional-dependencies]
 test = ["pytest==9.0.2", "httpx==0.28.1"]

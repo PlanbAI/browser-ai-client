@@ -9,7 +9,7 @@ from gateway.api import create_app
 from gateway.errors import GatewayError
 from gateway.settings import Settings
 from gateway.worker_hub import WindowsWorkerAdapter, WindowsWorkerHub
-from gateway.workstation_worker import _handle_job
+from gateway.workstation_worker import _handle_job, _worker_config
 
 
 TOKEN = 'x' * 32
@@ -161,3 +161,38 @@ def test_workstation_worker_validates_and_preserves_attachments():
         assert attachments[0][1]['buffer'] == file_data
 
     asyncio.run(run())
+
+
+def test_worker_config_accepts_explicit_chrome_extension_profile(tmp_path, monkeypatch):
+    ca_file = tmp_path / 'gateway-cert.pem'
+    ca_file.write_text('test certificate')
+    for key, value in {
+        'WORKER_GATEWAY_WS_URL': 'wss://localhost:18001/workers/v1/connect',
+        'WINDOWS_WORKER_TOKEN': WORKER_TOKEN,
+        'WINDOWS_WORKER_PROVIDERS': 'deepseek,gemini',
+        'WORKER_CA_FILE': str(ca_file),
+        'CHROME_USER_DATA_DIR': str(tmp_path),
+        'CHROME_PROFILE_DIRECTORY': 'Profile 3',
+        'WORKER_CHROME_CONNECTION': 'extension',
+    }.items():
+        monkeypatch.setenv(key, value)
+
+    config = _worker_config()
+    assert config[4:] == (tmp_path, 'Profile 3', 'extension')
+
+
+def test_worker_config_rejects_unknown_chrome_connection_mode(tmp_path, monkeypatch):
+    ca_file = tmp_path / 'gateway-cert.pem'
+    ca_file.write_text('test certificate')
+    for key, value in {
+        'WORKER_GATEWAY_WS_URL': 'wss://localhost:18001/workers/v1/connect',
+        'WINDOWS_WORKER_TOKEN': WORKER_TOKEN,
+        'WINDOWS_WORKER_PROVIDERS': 'deepseek',
+        'WORKER_CA_FILE': str(ca_file),
+        'CHROME_USER_DATA_DIR': str(tmp_path),
+        'WORKER_CHROME_CONNECTION': 'unknown',
+    }.items():
+        monkeypatch.setenv(key, value)
+
+    with pytest.raises(RuntimeError, match='WORKER_CHROME_CONNECTION'):
+        _worker_config()

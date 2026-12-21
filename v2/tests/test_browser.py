@@ -5,7 +5,10 @@ import shutil
 from pathlib import Path
 import pytest
 from playwright.async_api import async_playwright
-from gateway.browser import BrowserAdapter, wait_response, check_page, response_snapshot, upload_attachments
+from gateway.browser import (
+    BrowserAdapter, SharedChromeSession, wait_response, check_page,
+    response_snapshot, upload_attachments,
+)
 from gateway.errors import GatewayError
 from gateway.providers import Provider, PROVIDERS
 from playwright.async_api import Error as PlaywrightError
@@ -162,5 +165,66 @@ def test_shared_workstation_tab_stays_open_for_manual_recovery():
         assert err.value.submission == 'not_submitted'
         assert adapter.context.page.closed is False
         assert adapter.context is not None
+
+    asyncio.run(run())
+
+
+def test_extension_session_attaches_to_requested_profile_and_disconnects_cleanly(tmp_path, monkeypatch):
+    class Context:
+        closed = False
+
+        def set_default_timeout(self, timeout):
+            self.timeout = timeout
+
+        async def close(self):
+            self.closed = True
+
+    class Browser:
+        def __init__(self):
+            self.contexts = [Context()]
+            self.closed = False
+
+        async def close(self):
+            self.closed = True
+
+    class Chromium:
+        def __init__(self):
+            self.browser = Browser()
+            self.calls = []
+
+        async def connect_over_cdp(self, endpoint, timeout):
+            self.calls.append((endpoint, timeout))
+            return self.browser
+
+    class Playwright:
+        def __init__(self):
+            self.chromium = Chromium()
+            self.stopped = False
+
+        async def stop(self):
+            self.stopped = True
+
+    class Manager:
+        def __init__(self):
+            self.playwright = Playwright()
+
+        async def start(self):
+            return self.playwright
+
+    manager = Manager()
+    monkeypatch.setattr('gateway.browser.async_playwright', lambda: manager)
+
+    async def run():
+        session = SharedChromeSession(
+            tmp_path, profile_directory='Profile 3', connection_mode='extension')
+        await session.start()
+        assert session.context is manager.playwright.chromium.browser.contexts[0]
+        assert session.context.timeout == 10000
+        assert manager.playwright.chromium.calls == [
+            ('extension://chrome/Profile 3', 120000)]
+        await session.close()
+        assert manager.playwright.chromium.browser.closed is True
+        assert manager.playwright.chromium.browser.contexts[0].closed is False
+        assert manager.playwright.stopped is True
 
     asyncio.run(run())

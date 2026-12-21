@@ -25,6 +25,7 @@ def _worker_config():
         name.strip() for name in os.getenv('WINDOWS_WORKER_PROVIDERS', '').split(',')
         if name.strip()))
     ca_file = Path(os.getenv('WORKER_CA_FILE', ''))
+    connection_mode = os.getenv('WORKER_CHROME_CONNECTION', 'persistent').strip().lower()
     local_app_data = os.getenv('LOCALAPPDATA', '')
     default_data_dir = Path(local_app_data) / 'Google' / 'Chrome' / 'User Data' if local_app_data else None
     data_dir = Path(os.getenv('CHROME_USER_DATA_DIR', str(default_data_dir or '')))
@@ -41,7 +42,9 @@ def _worker_config():
         raise RuntimeError('CHROME_USER_DATA_DIR does not exist')
     if not profile_directory or any(c in profile_directory for c in '\\/:'):
         raise RuntimeError('Invalid CHROME_PROFILE_DIRECTORY')
-    return uri, token, providers, ca_file, data_dir, profile_directory
+    if connection_mode not in {'persistent', 'extension'}:
+        raise RuntimeError('WORKER_CHROME_CONNECTION must be persistent or extension')
+    return uri, token, providers, ca_file, data_dir, profile_directory, connection_mode
 
 
 async def _handle_job(websocket, message, adapters):
@@ -104,7 +107,7 @@ async def _handle_job(websocket, message, adapters):
 
 
 async def run_worker():
-    uri, token, providers, ca_file, data_dir, profile_directory = _worker_config()
+    uri, token, providers, ca_file, data_dir, profile_directory, connection_mode = _worker_config()
     tls = ssl.create_default_context(cafile=str(ca_file))
     config = Settings(
         token='x' * 32,
@@ -115,7 +118,8 @@ async def run_worker():
         max_pending=1,
         sandbox=os.getenv('CHROMIUM_SANDBOX', '0') == '1',
     )
-    shared = SharedChromeSession(data_dir, profile_directory, config.sandbox)
+    shared = SharedChromeSession(
+        data_dir, profile_directory, config.sandbox, connection_mode=connection_mode)
     adapters = {
         name: BrowserAdapter(name, PROVIDERS[name], config, shared_session=shared)
         for name in providers

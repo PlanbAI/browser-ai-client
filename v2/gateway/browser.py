@@ -240,13 +240,16 @@ class BrowserAdapter:
 
 
 class SharedChromeSession:
-    """Dedicated Windows Chrome profile shared by the serialized workstation worker."""
+    """Chrome session shared by the serialized workstation worker."""
 
-    def __init__(self, user_data_dir, profile_directory='Default', sandbox=False):
+    def __init__(self, user_data_dir, profile_directory='Default', sandbox=False,
+                 connection_mode='persistent'):
         self.user_data_dir = user_data_dir
         self.profile_directory = profile_directory
         self.sandbox = sandbox
+        self.connection_mode = connection_mode
         self.context = self.playwright = None
+        self.browser = None
         self._start_lock = asyncio.Lock()
 
     async def start(self):
@@ -259,13 +262,22 @@ class SharedChromeSession:
                 raise PlaywrightError('Configured Chrome user data directory does not exist')
             self.playwright = await async_playwright().start()
             try:
-                self.context = await self.playwright.chromium.launch_persistent_context(
-                    str(self.user_data_dir), channel='chrome', headless=False,
-                    chromium_sandbox=self.sandbox,
-                    viewport={'width': 1280, 'height': 800}, locale='en-US',
-                    accept_downloads=False, timeout=30000,
-                    args=[f'--profile-directory={self.profile_directory}'],
-                )
+                if self.connection_mode == 'extension':
+                    self.browser = await self.playwright.chromium.connect_over_cdp(
+                        f'extension://chrome/{self.profile_directory}', timeout=120000)
+                    if not self.browser.contexts:
+                        raise PlaywrightError('Playwright Extension exposed no browser context')
+                    self.context = self.browser.contexts[0]
+                elif self.connection_mode == 'persistent':
+                    self.context = await self.playwright.chromium.launch_persistent_context(
+                        str(self.user_data_dir), channel='chrome', headless=False,
+                        chromium_sandbox=self.sandbox,
+                        viewport={'width': 1280, 'height': 800}, locale='en-US',
+                        accept_downloads=False, timeout=30000,
+                        args=[f'--profile-directory={self.profile_directory}'],
+                    )
+                else:
+                    raise PlaywrightError('Unsupported Chrome connection mode')
                 self.context.set_default_timeout(10000)
             except BaseException as exc:
                 # This is a startup-only failure, before any provider prompt is
@@ -278,8 +290,13 @@ class SharedChromeSession:
     async def close(self):
         ctx, pw = self.context, self.playwright
         self.context = self.playwright = None
+        browser, self.browser = self.browser, None
         try:
-            if ctx:
+            if self.connection_mode == 'extension' and browser:
+                # Disconnect from the user-owned Chrome; never close its tabs or
+                # profile when the worker process exits.
+                await browser.close()
+            elif ctx:
                 await ctx.close()
         finally:
             if pw:
