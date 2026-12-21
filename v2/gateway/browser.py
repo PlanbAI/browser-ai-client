@@ -1,9 +1,12 @@
 import asyncio
+import logging
 import time
 from urllib.parse import urlparse
 from playwright.async_api import async_playwright, Error as PlaywrightError
 from .errors import GatewayError
 from .providers import Provider
+
+log = logging.getLogger(__name__)
 
 
 async def visible(page, selectors):
@@ -264,7 +267,11 @@ class SharedChromeSession:
                     args=[f'--profile-directory={self.profile_directory}'],
                 )
                 self.context.set_default_timeout(10000)
-            except BaseException:
+            except BaseException as exc:
+                # This is a startup-only failure, before any provider prompt is
+                # entered. Log enough to diagnose the workstation environment.
+                log.warning('Chrome persistent-profile startup failed (%s): %s',
+                            type(exc).__name__, str(exc)[:500])
                 await self.close()
                 raise
 
