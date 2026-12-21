@@ -72,7 +72,21 @@ def prompt_for(messages):
                 mime = header.lower()
                 if not mime.startswith('image/'):
                     raise GatewayError('invalid_attachment', 'Image attachment must use an image MIME type', 400, submission='not_submitted')
-                attachments.append(('images', {'filename': 'image', 'mime_type': mime, 'data': encoded}))
+                image_extension = {
+                    'image/jpeg': '.jpg',
+                    'image/png': '.png',
+                    'image/webp': '.webp',
+                    'image/gif': '.gif',
+                    'image/bmp': '.bmp',
+                    'image/avif': '.avif',
+                    'image/heic': '.heic',
+                    'image/heif': '.heif',
+                }.get(mime, '.img')
+                attachments.append(('images', {
+                    'filename': 'image' + image_extension,
+                    'mime_type': mime,
+                    'data': encoded,
+                }))
             elif part.get('type') == 'file':
                 item = part.get('file', {})
                 if not isinstance(item, dict) or not isinstance(item.get('data'), str):

@@ -9,7 +9,7 @@ class Settings:
     token: str
     providers: tuple[str, ...] = ()
     profile_root: Path = Path('/data/profiles')
-    response_timeout: float = 180
+    response_timeout: float = 600
     queue_timeout: float = 60
     max_pending: int = 4
     max_prompt_chars: int = 32000
@@ -27,7 +27,7 @@ class Settings:
     health_probe_interval: float = 86400
     windows_worker_token: str = ''
     windows_worker_providers: tuple[str, ...] = ()
-    windows_worker_timeout: float = 360
+    windows_worker_timeout: float = 720
     openai_api_enabled: bool = False
     openai_api_key: str = ''
     openai_model: str = 'gpt-4.1-mini'
@@ -46,7 +46,7 @@ class Settings:
         providers = tuple(dict.fromkeys(x.strip() for x in os.getenv('ENABLED_WEB_PROVIDERS', '').split(',') if x.strip()))
         config = cls(token=token, providers=providers,
                      profile_root=Path(os.getenv('PROFILE_ROOT', '/data/profiles')),
-                     response_timeout=float(os.getenv('RESPONSE_TIMEOUT', '180')),
+                      response_timeout=float(os.getenv('RESPONSE_TIMEOUT', '600')),
                      queue_timeout=float(os.getenv('QUEUE_TIMEOUT', '60')),
                      max_pending=int(os.getenv('MAX_PENDING', '4')),
                      max_prompt_chars=int(os.getenv('MAX_PROMPT_CHARS', '32000')),
@@ -66,7 +66,7 @@ class Settings:
                      windows_worker_providers=tuple(dict.fromkeys(
                          x.strip() for x in os.getenv('WINDOWS_WORKER_PROVIDERS', '').split(',')
                          if x.strip())),
-                     windows_worker_timeout=float(os.getenv('WINDOWS_WORKER_TIMEOUT', '360')),
+                      windows_worker_timeout=float(os.getenv('WINDOWS_WORKER_TIMEOUT', '720')),
                      openai_api_enabled=os.getenv('OPENAI_API_ENABLED', '0') == '1',
                      openai_api_key=os.getenv('OPENAI_API_KEY', ''),
                      openai_model=os.getenv('OPENAI_API_MODEL', 'gpt-4.1-mini'),

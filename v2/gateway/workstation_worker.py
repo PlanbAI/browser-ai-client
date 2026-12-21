@@ -113,7 +113,7 @@ async def run_worker():
         token='x' * 32,
         profile_root=data_dir,
         browser_channel='chrome',
-        response_timeout=float(os.getenv('RESPONSE_TIMEOUT', '180')),
+        response_timeout=float(os.getenv('RESPONSE_TIMEOUT', '600')),
         queue_timeout=float(os.getenv('QUEUE_TIMEOUT', '60')),
         max_pending=1,
         sandbox=os.getenv('CHROMIUM_SANDBOX', '0') == '1',

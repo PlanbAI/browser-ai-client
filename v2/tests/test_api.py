@@ -73,6 +73,7 @@ def test_image_attachment_and_capability_routing(api):
     assert r.status_code == 200, r.text
     assert f.prompts == ['describe']
     assert len(f.attachments[0][0][1]['buffer']) == 400_000
+    assert f.attachments[0][0][1]['filename'] == 'image.png'
 
 def test_required_capability_rejects_unsupported_model(api):
     c, f = api
