@@ -110,9 +110,9 @@ def test_upload_uses_matching_inputs_and_keeps_multiple_files():
     async def run(page):
         provider = Provider('https://fixture.invalid/', ('textarea',), ('.reply',), ('#stop',), ('#done',))
         attachments = [
-            {'filename':'first.png','mime_type':'image/png','buffer':b'png-one'},
+            ('images', {'filename':'first.png','mime_type':'image/png','buffer':b'png-one'}),
             {'filename':'second.jpg','mime_type':'image/jpeg','buffer':b'jpg-two'},
-            {'filename':'report.pdf','mime_type':'application/pdf','buffer':b'pdf-three'},
+            ('files', {'filename':'report.pdf','mime_type':'application/pdf','buffer':b'pdf-three'}),
         ]
         await upload_attachments(page, provider, attachments)
         values = await page.locator('input[type="file"]').evaluate_all(

@@ -49,6 +49,19 @@ def accepts_file(accept, mime_type, filename):
 
 async def upload_attachments(page, provider, attachments):
     """Assign files to matching provider inputs in batches and verify browser state."""
+    normalized = []
+    for attachment in attachments:
+        # API/worker routing carries (capability, payload) pairs; direct adapter
+        # callers and tests may provide the payload alone.
+        if isinstance(attachment, tuple) and len(attachment) == 2:
+            attachment = attachment[1]
+        if not isinstance(attachment, dict):
+            raise GatewayError(
+                'invalid_attachment', 'Attachment payload is invalid', 400,
+                submission='not_submitted',
+            )
+        normalized.append(attachment)
+    attachments = normalized
     inputs = []
     for selector in provider.file_input:
         locator = page.locator(selector)
