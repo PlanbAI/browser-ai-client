@@ -100,6 +100,26 @@ def test_deepseek_user_copy_is_not_completion():
       <div data-virtual-list-item-key="2">
       <div class="ds-assistant-message-main-content ds-markdown">Partial</div></div>'''))
 
+def test_chatgpt_signed_in_turn_actions_outside_message():
+    from gateway.browser import visible
+
+    async def run(page):
+        provider = PROVIDERS['chatgpt']
+        page.url = provider.url
+        composer = await visible(page, provider.composer)
+        assert await composer.get_attribute('id') == 'composer'
+        assert await visible(page, provider.done) is None
+        await page.locator('section').last.evaluate('''turn => turn.insertAdjacentHTML(
+            'beforeend', '<button data-testid="copy-turn-action-button">Копировать</button>')''')
+        assert await wait_response(page, provider, 8, baseline_done_count=0) == 'Complete answer'
+
+    asyncio.run(with_page(run, '''<div contenteditable="true" role="textbox">Unrelated</div>
+      <form data-type="unified-composer"><div class="ProseMirror" id="composer" contenteditable="true"></div></form>
+      <section data-testid="conversation-turn-1"><div data-message-author-role="user">Question</div>
+        <button data-testid="copy-turn-action-button">Копировать</button></section>
+      <section data-testid="conversation-turn-2"><div data-message-author-role="assistant">Complete answer</div></section>'''))
+
+
 def test_chatgpt_anonymous_completed_answer():
     async def run(page):
         page.url = PROVIDERS['chatgpt'].url

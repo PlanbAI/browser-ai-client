@@ -19,11 +19,16 @@ class Provider:
 PROVIDERS = {
     'chatgpt': Provider(
         'https://chatgpt.com/',
-        ('#prompt-textarea', 'textarea[name="prompt"]', 'div[contenteditable="true"][data-testid="textbox"]'),
+        ('#prompt-textarea', 'textarea[name="prompt"]', 'div[contenteditable="true"][data-testid="textbox"]',
+         'form[data-type="unified-composer"] div.ProseMirror[contenteditable="true"]',
+         'form:has(#composer-plus-btn) div[contenteditable="true"][role="textbox"]'),
         ('[data-message-author-role="assistant"]', '[data-testid="conversation-turn-assistant"]',
          '[data-message-role="assistant"] [data-assistant-markdown-root]'),
-        ('button[data-testid="stop-button"]', 'button[aria-label*="Stop" i]'),
-        ('[data-message-author-role="assistant"] button[aria-label*="Copy" i]',
+        ('button[data-testid="stop-button"]', 'button[aria-label*="Stop" i]',
+         'button[aria-label^="Остановить"]'),
+        ('[data-testid^="conversation-turn-"]:has([data-message-author-role="assistant"]) '
+         'button[data-testid="copy-turn-action-button"]',
+         '[data-message-author-role="assistant"] button[aria-label*="Copy" i]',
          '[data-testid="conversation-turn-assistant"] button[aria-label*="Copy" i]',
          '[data-message-role="assistant"][data-message-complete] [data-assistant-message-actions] button[data-copy-message]'),
         ('button[data-testid="send-button"]', 'button[aria-label*="Send" i]',
