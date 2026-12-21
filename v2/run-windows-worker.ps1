@@ -27,11 +27,7 @@ Get-Content $configPath | ForEach-Object {
 if (-not $env:WINDOWS_WORKER_TOKEN -or $env:WINDOWS_WORKER_TOKEN.Length -lt 32) {
     throw 'Set a separate WINDOWS_WORKER_TOKEN of at least 32 characters.'
 }
-while (@(Get-Process chrome -ErrorAction SilentlyContinue).Count -gt 0) {
-    Write-LauncherLog 'Chrome is open; waiting before using its dedicated AI profile.'
-    Write-Output 'Waiting for Chrome to close before reserving its profile for the AI worker.'
-    Start-Sleep -Seconds 30
-}
+Write-LauncherLog 'Using the dedicated worker Chrome profile; regular Chrome profiles are unaffected.'
 if (-not (Test-Path $env:WORKER_CA_FILE)) {
     throw "Gateway CA certificate not found: $env:WORKER_CA_FILE"
 }

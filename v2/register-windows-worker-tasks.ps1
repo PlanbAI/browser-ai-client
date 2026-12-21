@@ -49,7 +49,7 @@ Register-ScheduledTask `
     -Action $tunnelAction -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
 Register-ScheduledTask `
     -TaskName $names[1] `
-    -Description 'Outbound WSS browser worker for the central AI gateway; waits for Chrome to close before reserving its profile.' `
+    -Description 'Outbound WSS browser worker for the central AI gateway; uses its own dedicated Chrome user-data directory.' `
     -Action $workerAction -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
 
 Get-ScheduledTask -TaskName $names | Select-Object TaskName, State
