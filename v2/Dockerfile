@@ -3,6 +3,8 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PLAYWRIGHT_BROWSERS_PATH=/ms-pl
 WORKDIR /app
 COPY pyproject.toml ./
 COPY gateway ./gateway
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
+    && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir . && python -m playwright install --with-deps chromium \
     && apt-get update && apt-get install -y --no-install-recommends xvfb xauth x11vnc novnc websockify openbox util-linux openssl \
     && rm -rf /var/lib/apt/lists/* \
