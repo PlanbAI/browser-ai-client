@@ -50,6 +50,22 @@ def test_preexisting_done_marker():
             await wait_response(page, P, 2, done_at_start=True)
     asyncio.run(with_page(run, '<div class="reply">Incomplete</div><button id="done">Copy</button>'))
 
+
+def test_existing_conversation_waits_for_a_new_reply():
+    async def run(page):
+        answer = await wait_response(
+            page, P, 9,
+            baseline_replies=['Previous answer'],
+            baseline_done_count=1,
+        )
+        assert answer == 'New answer'
+    asyncio.run(with_page(run, '''<div class="reply">Previous answer</div><button id="done">Copy</button>
+      <script>setTimeout(()=>{
+        document.body.insertAdjacentHTML('beforeend',
+          '<div class="reply">New answer</div><button id="done">Copy</button>');
+      }, 1200)</script>'''))
+
+
 def test_rate_limit():
     async def run(page):
         with pytest.raises(GatewayError) as err:

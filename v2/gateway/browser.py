@@ -113,19 +113,26 @@ async def check_page(page, provider):
                 raise GatewayError('rate_limited', 'Provider limit reached; inspect manually', 429)
 
 
-async def wait_response(page, provider, timeout, *, done_at_start=False):
+async def wait_response(page, provider, timeout, *, done_at_start=False,
+                        baseline_replies=None, baseline_done_count=None):
     deadline = time.monotonic() + timeout
     previous = None
     unchanged = 0
     saw_stop = False
+    baseline_replies = tuple(baseline_replies) if baseline_replies is not None else None
     while time.monotonic() < deadline:
         await check_page(page, provider)
         _, replies = await response_snapshot(page, provider.response)
         stop = await visible(page, provider.stop) is not None
         saw_stop = saw_stop or stop
-        done = not done_at_start and await visible(page, provider.done) is not None
+        _, done_controls = await response_snapshot(page, provider.done)
+        if baseline_done_count is not None:
+            done = len(done_controls) > baseline_done_count
+        else:
+            done = not done_at_start and bool(done_controls)
         text = replies[-1] if replies else ''
-        if text and not stop and (saw_stop or done):
+        response_changed = baseline_replies is None or tuple(replies) != baseline_replies
+        if text and response_changed and not stop and (saw_stop or done):
             unchanged = unchanged + 1 if text == previous else 0
             if unchanged >= 3:
                 return text
@@ -198,6 +205,7 @@ class BrowserAdapter:
             )
             if page is None:
                 page = await self.context.new_page()
+                await page.goto(self.provider.url, wait_until='domcontentloaded', timeout=30000)
             else:
                 # Reuse the provider's existing tab instead of opening another.
                 # If it is actively generating, leave it untouched for the user.
@@ -206,8 +214,6 @@ class BrowserAdapter:
                         'ui_changed',
                         'Existing provider tab is busy; inspect it before sending another request',
                     )
-            await page.goto(self.provider.url, wait_until='domcontentloaded', timeout=30000)
-            # Never reuse a previous conversation, even if the site redirects.
             deadline = time.monotonic() + 20
             composer = None
             while time.monotonic() < deadline:
@@ -222,19 +228,16 @@ class BrowserAdapter:
                 raise GatewayError('ui_changed', 'Composer not found; inspect login and selectors')
             await asyncio.sleep(1)
             await check_page(page, self.provider)
-            if urlparse(page.url).path.rstrip('/') != urlparse(self.provider.url).path.rstrip('/'):
-                raise GatewayError('ui_changed', 'Provider did not open a fresh chat')
-            if (await response_snapshot(page, self.provider.response))[1] or await visible(page, self.provider.stop):
-                raise GatewayError('ui_changed', 'Fresh conversation could not be verified')
             existing = await composer.evaluate('(e) => e.value ?? e.innerText ?? ""')
             if existing.strip():
                 raise GatewayError('ui_changed', 'Composer already contains text')
+            _, baseline_replies = await response_snapshot(page, self.provider.response)
+            _, baseline_done = await response_snapshot(page, self.provider.done)
             await composer.fill(prompt)
             if attachments:
                 await upload_attachments(page, self.provider, attachments)
                 await check_page(page, self.provider)
             await check_page(page, self.provider)
-            done_at_start = await visible(page, self.provider.done) is not None
             send = await visible(page, self.provider.send)
             if attachments and not send:
                 raise GatewayError('ui_changed', 'Send control not found after attachment upload',
@@ -244,7 +247,11 @@ class BrowserAdapter:
                 await send.click()
             else:
                 await composer.press('Enter')
-            answer = await wait_response(page, self.provider, self.settings.response_timeout, done_at_start=done_at_start)
+            answer = await wait_response(
+                page, self.provider, self.settings.response_timeout,
+                baseline_replies=baseline_replies,
+                baseline_done_count=len(baseline_done),
+            )
             if self.name == 'perplexity' and answer.strip().lower().startswith('sign up and repeat your request'):
                 raise GatewayError('auth_required', 'Provider requires sign-in')
             return answer
