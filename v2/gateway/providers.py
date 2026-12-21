@@ -26,7 +26,8 @@ PROVIDERS = {
         ('[data-message-author-role="assistant"] button[aria-label*="Copy" i]',
          '[data-testid="conversation-turn-assistant"] button[aria-label*="Copy" i]',
          '[data-message-role="assistant"][data-message-complete] [data-assistant-message-actions] button[data-copy-message]'),
-        ('button[data-testid="send-button"]', 'button[aria-label*="Send" i]'),
+        ('button[data-testid="send-button"]', 'button[aria-label*="Send" i]',
+         'button[aria-label*="Отправить" i]'),
         capabilities=frozenset({'images', 'files'}),
     ),
     'deepseek': Provider(
@@ -53,8 +54,10 @@ PROVIDERS = {
         ('[data-testid="answer"]', '[data-testid="thread-answer"]',
          '[data-message-author-role="assistant"]', '.prose'),
         ('button[aria-label*="Stop" i]', 'button[title*="Stop" i]'),
-        ('button[aria-label*="Copy" i]', '[data-testid*="copy" i]'),
-        ('button[aria-label*="Submit" i]', 'button[aria-label*="Send" i]', 'button[type="submit"]'),
+        ('button[aria-label*="Copy" i]', '[data-testid*="copy" i]', 'button[aria-label^="Копировать"]',
+         'button[aria-label^="Скопировать"]'),
+        ('button[aria-label*="Submit" i]', 'button[aria-label*="Send" i]',
+         'button[aria-label="Отправить"]', 'button[aria-label="Отправить запрос"]', 'button[type="submit"]'),
         capabilities=frozenset({'images', 'files'}),
     ),
 }

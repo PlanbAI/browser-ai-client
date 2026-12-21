@@ -94,6 +94,11 @@ async def _handle_job(websocket, message, adapters):
             'type': 'result', 'id': request_id, 'ok': True,
             'answer': answer, 'submission': 'completed'}))
     except GatewayError as exc:
+        log.warning(
+            'Worker provider job failed before completion: provider=%s code=%s '
+            'submission=%s detail=%s',
+            provider, exc.code, exc.submission, str(exc)[:500],
+        )
         await websocket.send(json.dumps({
             'type': 'result', 'id': request_id, 'ok': False,
             'code': exc.code, 'submission': exc.submission}))

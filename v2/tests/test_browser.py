@@ -122,6 +122,11 @@ def test_chatgpt_partial_answer_is_not_complete():
       <div data-assistant-markdown-root>Partial</div>
       <div data-assistant-message-actions><button data-copy-message>Copy</button></div></li>'''))
 
+
+def test_chatgpt_send_selector_supports_russian_ui():
+    assert 'button[aria-label*="Отправить" i]' in PROVIDERS['chatgpt'].send
+
+
 def test_upload_uses_matching_inputs_and_keeps_multiple_files():
     async def run(page):
         provider = Provider('https://fixture.invalid/', ('textarea',), ('.reply',), ('#stop',), ('#done',))
@@ -146,6 +151,104 @@ def test_upload_rejects_unaccepted_type_before_submission():
         assert err.value.code == 'unsupported_attachment_type'
         assert err.value.submission == 'not_submitted'
     asyncio.run(with_page(run, '<input type="file" accept="image/*">'))
+
+
+def test_gemini_upload_accepts_preview_when_framework_clears_input():
+    async def run(page):
+        provider = Provider(
+            'https://gemini.google.com/app', ('textarea',), ('.reply',),
+            ('#stop',), ('#done',),
+        )
+        await upload_attachments(page, provider, [{
+            'filename': 'image.png', 'mime_type': 'image/png', 'buffer': b'png-data',
+        }])
+        assert await page.locator('input[type="file"]').evaluate('(e) => e.files.length') == 0
+        assert await page.locator('button[aria-label="Remove attachment"]').count() == 1
+
+    asyncio.run(with_page(run, '''<input type="file" accept="image/*,video/*">
+      <div id="preview"></div>
+      <script>
+        document.querySelector('input').addEventListener('change', e => {
+          document.querySelector('#preview').insertAdjacentHTML(
+            'beforeend', '<button aria-label="Remove attachment">Remove</button>');
+          e.target.value = '';
+        });
+      </script>'''))
+
+
+def test_chatgpt_upload_accepts_accessible_file_preview_when_input_clears():
+    async def run(page):
+        provider = Provider(
+            'https://chatgpt.com/', ('textarea',), ('.reply',),
+            ('#stop',), ('#done',),
+        )
+        await upload_attachments(page, provider, [{
+            'filename': 'image.png', 'mime_type': 'image/png', 'buffer': b'png-data',
+        }])
+        assert await page.locator('input[type="file"]').evaluate('(e) => e.files.length') == 0
+        assert await page.locator('form [aria-label*="image.png"]').count() == 2
+
+    asyncio.run(with_page(run, '''<form>
+      <input type="file" accept="image/*" multiple><div id="preview"></div>
+      <script>
+        document.querySelector('input').addEventListener('change', e => {
+          document.querySelector('#preview').insertAdjacentHTML(
+            'beforeend', '<button aria-label="image.png"></button>' +
+              '<button aria-label="Delete file: image.png"></button>');
+          e.target.value = '';
+        });
+      </script>
+    </form>'''))
+
+
+def test_perplexity_upload_accepts_renamed_accessible_preview_when_input_clears():
+    async def run(page):
+        provider = Provider(
+            'https://www.perplexity.ai/', ('textarea',), ('.reply',),
+            ('#stop',), ('#done',),
+        )
+        await upload_attachments(page, provider, [{
+            'filename': 'quadrants.png', 'mime_type': 'image/png', 'buffer': b'png-data',
+        }])
+        assert await page.locator('input[type="file"]').evaluate('(e) => e.files.length') == 0
+        assert await page.locator('button[aria-label^="Удалить "]').count() == 1
+
+    asyncio.run(with_page(run, '''<input type="file" accept=".png,.jpg,.jpeg" multiple>
+      <script>
+        document.querySelector('input').addEventListener('change', e => {
+          document.body.insertAdjacentHTML(
+            'beforeend', '<button aria-label="Удалить quadrants.jpg">×</button>');
+          e.target.value = '';
+        });
+      </script>'''))
+
+
+def test_perplexity_document_limit_after_selection_is_not_an_upload_timeout():
+    async def run(page):
+        with pytest.raises(GatewayError) as err:
+            await upload_attachments(page, PROVIDERS['perplexity'], [
+                ('images', {'filename': 'image.png', 'mime_type': 'image/png', 'buffer': b'png'})])
+        assert err.value.code == 'rate_limited'
+        assert err.value.submission == 'not_submitted'
+        assert await page.locator('dialog').is_visible()
+
+    asyncio.run(with_page(run, '''<p>Upgrade for more document analysis</p>
+        <input type="file" accept=".png" onchange="this.value='';document.querySelector('dialog').showModal()">
+        <dialog>Обновите для получения дополнительного анализа документов</dialog>'''))
+
+
+def test_missing_extension_tab_does_not_create_another_tab():
+    async def run():
+        from types import SimpleNamespace
+        adapter = BrowserAdapter('perplexity', PROVIDERS['perplexity'], object(),
+                                 shared_session=SimpleNamespace(connection_mode='extension'))
+        adapter.context = SimpleNamespace(pages=[])
+        with pytest.raises(GatewayError) as err:
+            await adapter.ask('not submitted')
+        assert err.value.submission == 'not_submitted'
+        assert err.value.code == 'ui_changed'
+
+    asyncio.run(run())
 
 
 def test_shared_workstation_tab_stays_open_for_manual_recovery():
@@ -208,8 +311,8 @@ def test_extension_session_attaches_to_requested_profile_and_disconnects_cleanly
             self.browser = Browser()
             self.calls = []
 
-        async def connect_over_cdp(self, endpoint, timeout):
-            self.calls.append((endpoint, timeout))
+        async def connect_over_cdp(self, endpoint, **options):
+            self.calls.append((endpoint, options))
             return self.browser
 
     class Playwright:
@@ -237,10 +340,66 @@ def test_extension_session_attaches_to_requested_profile_and_disconnects_cleanly
         assert session.context is manager.playwright.chromium.browser.contexts[0]
         assert session.context.timeout == 10000
         assert manager.playwright.chromium.calls == [
-            ('extension://chrome/Profile 3', 120000)]
+            ('extension://chrome/Profile 3', {'timeout': 120000})]
         await session.close()
         assert manager.playwright.chromium.browser.closed is True
         assert manager.playwright.chromium.browser.contexts[0].closed is False
         assert manager.playwright.stopped is True
+
+    asyncio.run(run())
+
+
+def test_extension_connection_uses_configured_auth_token(tmp_path, monkeypatch):
+    class Context:
+        def set_default_timeout(self, _):
+            pass
+
+    class Browser:
+        contexts = [Context()]
+
+        async def close(self):
+            pass
+
+    class Chromium:
+        def __init__(self):
+            self.options = None
+
+        async def connect_over_cdp(self, endpoint, **options):
+            self.endpoint, self.options = endpoint, options
+            return Browser()
+
+    class Playwright:
+        def __init__(self):
+            self.chromium = Chromium()
+
+        async def stop(self):
+            pass
+
+    class Manager:
+        def __init__(self):
+            self.playwright = Playwright()
+
+        async def start(self):
+            return self.playwright
+
+    manager = Manager()
+    monkeypatch.setattr('gateway.browser.async_playwright', lambda: manager)
+    monkeypatch.setenv('PLAYWRIGHT_MCP_EXTENSION_TOKEN', 'test-extension-secret')
+
+    async def run():
+        session = SharedChromeSession(
+            tmp_path, profile_directory='Profile 3', connection_mode='extension')
+        await session.start()
+        assert manager.playwright.chromium.endpoint == 'extension://chrome/Profile 3'
+        assert manager.playwright.chromium.options == {
+            'timeout': 120000,
+            'headers': {
+                'x-playwright-extension-token': 'test-extension-secret',
+                'x-playwright-extension-client-name': 'Browser AI Worker',
+                'x-playwright-extension-tab-group-title': 'Browser AI Worker',
+                'x-playwright-extension-resume-session': 'true',
+            },
+        }
+        await session.close()
 
     asyncio.run(run())

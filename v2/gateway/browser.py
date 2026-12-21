@@ -1,6 +1,9 @@
 import asyncio
 import logging
+import os
+import re
 import time
+from collections import Counter
 from urllib.parse import urlparse
 from playwright.async_api import async_playwright, Error as PlaywrightError
 from .errors import GatewayError
@@ -47,6 +50,38 @@ def accepts_file(accept, mime_type, filename):
     )
 
 
+async def accessible_filename_count(scope, filename):
+    labels = await scope.locator('[aria-label]').evaluate_all(
+        '(xs) => xs.map(e => e.getAttribute("aria-label") || "")')
+    return sum(filename.casefold() in label.casefold() for label in labels)
+
+
+def preview_name(name):
+    # Perplexity can re-encode PNG as JPEG while uploading.
+    return re.sub(r'\.(png|jpe?g)$', '.jpg', name.casefold())
+
+
+async def perplexity_previews(scope):
+    await check_perplexity_limit(scope)
+    labels = await scope.locator('button[aria-label]:visible').evaluate_all(
+        '(xs) => xs.map(e => e.getAttribute("aria-label") || "")')
+    return Counter(preview_name(match[1]) for label in labels
+                   if (match := re.fullmatch(r'(?:remove|delete|удалить) (.+)', label, re.I)))
+
+
+async def check_perplexity_limit(page):
+    # The upgrade prompt is a dialog, not a role=alert. Ignore ordinary
+    # subscription links and matching text in past answers.
+    heading = re.compile(
+        r'обновите для получения дополнительного анализа документов|'
+        r'upgrade (?:to \w+ )?for more (?:document analysis|file uploads)', re.I)
+    dialogs = page.locator('dialog:visible, [role="dialog"]:visible, [role="alertdialog"]:visible')
+    if await dialogs.filter(has_text=heading).count() or await page.get_by_role(
+            'dialog', name=heading).count():
+        raise GatewayError('rate_limited', 'Perplexity document analysis limit reached', 429,
+                           submission='not_submitted')
+
+
 async def upload_attachments(page, provider, attachments):
     """Assign files to matching provider inputs in batches and verify browser state."""
     normalized = []
@@ -62,6 +97,8 @@ async def upload_attachments(page, provider, attachments):
             )
         normalized.append(attachment)
     attachments = normalized
+    if urlparse(provider.url).hostname == 'www.perplexity.ai':
+        await check_perplexity_limit(page)
     inputs = []
     for selector in provider.file_input:
         locator = page.locator(selector)
@@ -86,10 +123,78 @@ async def upload_attachments(page, provider, attachments):
         locator = inputs[index][0]
         payload = [{'name': item['filename'], 'mimeType': item['mime_type'], 'buffer': item['buffer']}
                    for item in files]
+        provider_host = urlparse(provider.url).hostname
+        is_gemini = provider_host == 'gemini.google.com'
+        is_chatgpt = provider_host == 'chatgpt.com'
+        is_perplexity = provider_host == 'www.perplexity.ai'
+        remove_attachment = page.locator('button[aria-label="Remove attachment"]')
+        baseline_previews = await remove_attachment.count() if is_gemini else 0
+        chatgpt_preview_baselines = {}
+        if is_chatgpt:
+            chatgpt_preview_baselines = {
+                item['filename']: await accessible_filename_count(page, item['filename'])
+                for item in files
+            }
+        if is_perplexity:
+            before = await perplexity_previews(page)
+            required = Counter(preview_name(item['filename']) for item in files)
         await locator.set_input_files(payload)
+        if is_perplexity:
+            # A populated input can also be transient before the change handler runs.
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline:
+                if await perplexity_previews(page) >= before + required:
+                    break
+                await asyncio.sleep(.2)
+            else:
+                raise GatewayError('upload_not_confirmed', 'Perplexity attachment preview missing',
+                                   submission='not_submitted')
+            continue
         actual = await locator.evaluate('(e) => Array.from(e.files, f => ({name:f.name,size:f.size}))')
         expected = [{'name': item['filename'], 'size': len(item['buffer'])} for item in files]
         if actual != expected:
+            if is_gemini:
+                # Gemini consumes the change event into its draft attachment
+                # preview and then clears the hidden input. Confirm the
+                # attachment in the composer instead of requiring e.files to
+                # remain populated after the framework has handled it.
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    if await remove_attachment.count() >= baseline_previews + len(files):
+                        break
+                    await asyncio.sleep(.1)
+                else:
+                    raise GatewayError(
+                        'upload_not_confirmed',
+                        'Gemini did not show the selected files in the composer',
+                        submission='not_submitted',
+                    )
+                continue
+            if is_chatgpt:
+                # ChatGPT consumes the file into a composer preview and clears
+                # the input. Its preview exposes the uploaded filename through
+                # an accessible control, plus a separate remove-file control.
+                required_previews = {}
+                for item in files:
+                    name = item['filename']
+                    required_previews[name] = required_previews.get(name, 0) + 1
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    confirmed = True
+                    for name, count in required_previews.items():
+                        if await accessible_filename_count(page, name) < chatgpt_preview_baselines[name] + count:
+                            confirmed = False
+                            break
+                    if confirmed:
+                        break
+                    await asyncio.sleep(.1)
+                else:
+                    raise GatewayError(
+                        'upload_not_confirmed',
+                        'ChatGPT did not show the selected files in the composer',
+                        submission='not_submitted',
+                    )
+                continue
             raise GatewayError('upload_not_confirmed', 'Browser did not retain the selected attachments',
                                submission='not_submitted')
 
@@ -204,6 +309,8 @@ class BrowserAdapter:
                 None,
             )
             if page is None:
+                if getattr(self.shared_session, 'connection_mode', None) == 'extension':
+                    raise GatewayError('ui_changed', 'Provider tab not shared with Browser AI Worker')
                 page = await self.context.new_page()
                 await page.goto(self.provider.url, wait_until='domcontentloaded', timeout=30000)
             else:
@@ -233,12 +340,28 @@ class BrowserAdapter:
                 raise GatewayError('ui_changed', 'Composer already contains text')
             _, baseline_replies = await response_snapshot(page, self.provider.response)
             _, baseline_done = await response_snapshot(page, self.provider.done)
-            await composer.fill(prompt)
             if attachments:
                 await upload_attachments(page, self.provider, attachments)
                 await check_page(page, self.provider)
+                if self.name == 'perplexity':
+                    await check_perplexity_limit(page)
+                if (await composer.evaluate('(e) => e.value ?? e.innerText ?? ""')).strip():
+                    raise GatewayError('ui_changed', 'Composer changed during upload')
+            # Attach before filling the composer so a failed upload cannot
+            # leave an unsent copy of the user's prompt behind.
+            await composer.fill(prompt)
             await check_page(page, self.provider)
             send = await visible(page, self.provider.send)
+            if attachments and self.name == 'perplexity':
+                deadline = time.monotonic() + 15
+                while (not send or not await send.is_enabled()) and time.monotonic() < deadline:
+                    await check_perplexity_limit(page)
+                    await asyncio.sleep(.2)
+                    send = await visible(page, self.provider.send)
+                if send and not await send.is_enabled():
+                    send = None
+                await check_page(page, self.provider)
+                await check_perplexity_limit(page)
             if attachments and not send:
                 raise GatewayError('ui_changed', 'Send control not found after attachment upload',
                                    submission='not_submitted')
@@ -302,8 +425,17 @@ class SharedChromeSession:
             self.playwright = await async_playwright().start()
             try:
                 if self.connection_mode == 'extension':
+                    connect_options = {'timeout': 120000}
+                    extension_token = os.getenv('PLAYWRIGHT_MCP_EXTENSION_TOKEN', '').strip()
+                    if extension_token:
+                        connect_options['headers'] = {
+                            'x-playwright-extension-token': extension_token,
+                            'x-playwright-extension-client-name': 'Browser AI Worker',
+                            'x-playwright-extension-tab-group-title': 'Browser AI Worker',
+                            'x-playwright-extension-resume-session': 'true',
+                        }
                     self.browser = await self.playwright.chromium.connect_over_cdp(
-                        f'extension://chrome/{self.profile_directory}', timeout=120000)
+                        f'extension://chrome/{self.profile_directory}', **connect_options)
                     if not self.browser.contexts:
                         raise PlaywrightError('Playwright Extension exposed no browser context')
                     self.context = self.browser.contexts[0]
