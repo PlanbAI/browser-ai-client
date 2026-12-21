@@ -197,6 +197,12 @@ To start the tunnel and worker automatically at Windows user logon, run `powersh
 
 The worker token is separate from `GATEWAY_TOKEN`. Never put either token in a URL, source file, log, or chat. In extension mode the worker reuses an existing shared provider tab. If that tab is missing, it reports `ui_changed` before submission. Move the provider tab into the active worker group. The worker leaves tabs open for manual recovery. Perplexity's document-analysis upgrade dialog is reported as `rate_limited`; with manual fallback enabled, the final API error can be `manual_timeout`, so check the worker log for the original provider error.
 
+### Automatic recovery at Windows logon
+
+Set `WORKER_RESTORE_TABS=1` with `WORKER_CHROME_CONNECTION=extension` and a valid extension token. The scheduled worker starts Chrome in the configured profile through the extension, resumes the single free gray `Browser AI Worker` group if available, and opens missing home pages from `WINDOWS_WORKER_PROVIDERS` inside its group. The recovery loop runs independently of the gateway connection, checks every 15 seconds when idle, and backs off on connection errors. It never submits a prompt. Existing conversations and sign-in redirects are left alone. To intentionally close a provider, remove it from the list before restarting the worker.
+
+The tasks require an interactive Windows logon. No automatic Windows sign-in, provider credentials or challenge handling are configured.
+
 ## 9. Operator-mediated manual fallback (opt-in)
 
 For temporary recovery when a server browser provider is unavailable **before**

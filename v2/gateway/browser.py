@@ -256,6 +256,9 @@ class BrowserAdapter:
         self.shared_session = shared_session
 
     async def start(self):
+        if isinstance(self.shared_session, SharedChromeSession):
+            # A recovered extension connection has a different context.
+            self.context = self.shared_session.context
         if self.context is not None:
             return
         if self.shared_session is not None:
@@ -413,6 +416,36 @@ class SharedChromeSession:
         self.context = self.playwright = None
         self.browser = None
         self._start_lock = asyncio.Lock()
+        self._opened = {}
+
+    async def restore_tabs(self, providers):
+        """Recover only configured sites in the extension's owned group."""
+        if self.connection_mode != 'extension':
+            return
+        if self.browser is not None and not self.browser.is_connected():
+            await self.close()
+        await self.start()
+        pages = [p for p in self.context.pages if not p.is_closed()]
+        blank = pages[0] if len(pages) == 1 and pages[0].url == 'about:blank' else None
+        for name, provider in providers.items():
+            host = urlparse(provider.url).hostname
+            existing = next((p for p in pages if urlparse(p.url).hostname == host), None)
+            if existing is not None:
+                self._opened[name] = existing
+                continue
+            # Preserve a sign-in redirect or challenge instead of opening
+            # another tab every time the recovery loop runs.
+            previous = self._opened.get(name)
+            if previous in pages and previous.url not in ('about:blank', 'chrome-error://chromewebdata/'):
+                continue
+            page = previous if previous in pages else blank or await self.context.new_page()
+            blank = None
+            self._opened[name] = page
+            try:
+                await page.goto(provider.url, wait_until='commit', timeout=15000)
+                log.info('Restored worker tab: %s', name)
+            except PlaywrightError:
+                log.warning('Navigation failed for %s; retaining worker tab', name)
 
     async def start(self):
         if self.context is not None:
@@ -453,12 +486,12 @@ class SharedChromeSession:
             except BaseException as exc:
                 # This is a startup-only failure, before any provider prompt is
                 # entered. Log enough to diagnose the workstation environment.
-                log.warning('Chrome persistent-profile startup failed (%s): %s',
-                            type(exc).__name__, str(exc)[:3000])
+                log.warning('Chrome startup failed (%s)', type(exc).__name__)
                 await self.close()
                 raise
 
     async def close(self):
+        self._opened.clear()
         ctx, pw = self.context, self.playwright
         self.context = self.playwright = None
         browser, self.browser = self.browser, None

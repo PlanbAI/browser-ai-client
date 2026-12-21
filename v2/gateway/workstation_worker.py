@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import ssl
+from contextlib import suppress
 from pathlib import Path
 
 import websockets
@@ -111,6 +112,19 @@ async def _handle_job(websocket, message, adapters):
             'code': 'worker_error', 'submission': 'unknown'}))
 
 
+async def maintain_tabs(shared, sites, lock):
+    delay = 5
+    while True:
+        try:
+            async with lock:
+                await shared.restore_tabs(sites)
+            delay = 15
+        except Exception as exc:
+            log.warning('Browser recovery failed (%s); retrying', type(exc).__name__)
+            delay = min(delay * 2, 60)
+        await asyncio.sleep(delay)
+
+
 async def run_worker():
     # Chrome's extension relay can fail to reach an IPv6-only localhost
     # listener on Windows. Prefer IPv4 for Playwright's Node driver so the
@@ -133,6 +147,13 @@ async def run_worker():
         name: BrowserAdapter(name, PROVIDERS[name], config, shared_session=shared)
         for name in providers
     }
+    browser_lock = asyncio.Lock()
+    recovery = None
+    if connection_mode == 'extension' and os.getenv('WORKER_RESTORE_TABS') == '1':
+        if not os.getenv('PLAYWRIGHT_MCP_EXTENSION_TOKEN', '').strip():
+            raise RuntimeError('Automatic tab recovery requires an extension token')
+        sites = {name: PROVIDERS[name] for name in providers}
+        recovery = asyncio.create_task(maintain_tabs(shared, sites, browser_lock))
     delay = 1
     try:
         while True:
@@ -162,7 +183,8 @@ async def run_worker():
                         except (TypeError, ValueError):
                             continue
                         if isinstance(message, dict) and message.get('type') == 'job':
-                            await _handle_job(websocket, message, adapters)
+                            async with browser_lock:
+                                await _handle_job(websocket, message, adapters)
                         elif isinstance(message, dict) and message.get('type') == 'pong':
                             continue
             except asyncio.CancelledError:
@@ -172,14 +194,27 @@ async def run_worker():
             await asyncio.sleep(delay)
             delay = min(delay * 2, 60)
     finally:
-        for adapter in adapters.values():
-            await adapter.close()
+        if recovery:
+            recovery.cancel()
+            with suppress(asyncio.CancelledError):
+                await recovery
         await shared.close()
 
 
 def main():
     logging.basicConfig(level=os.getenv('LOG_LEVEL', 'INFO'))
-    asyncio.run(run_worker())
+    if os.name != 'nt':
+        return asyncio.run(run_worker())
+    # Task Scheduler can leave a child alive when the launcher is stopped.
+    # Hold a per-user lock in the actual worker, not the PowerShell parent.
+    import msvcrt
+    with (Path(os.environ['LOCALAPPDATA']) / 'browser-ai-worker.lock').open('a+b') as handle:
+        try:
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            log.warning('Another Windows browser worker is already running')
+            return
+        asyncio.run(run_worker())
 
 
 if __name__ == '__main__':

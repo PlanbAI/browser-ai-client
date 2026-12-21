@@ -237,6 +237,68 @@ def test_perplexity_document_limit_after_selection_is_not_an_upload_timeout():
         <dialog>Обновите для получения дополнительного анализа документов</dialog>'''))
 
 
+def test_restore_shared_tabs_reuses_group_and_recovers_closed_tabs_and_disconnect(tmp_path):
+    from types import SimpleNamespace
+
+    class Page:
+        def __init__(self, url):
+            self.url = url
+            self.closed = False
+
+        def is_closed(self):
+            return self.closed
+
+        async def goto(self, url, **kwargs):
+            assert self.url == 'about:blank'
+            self.url = url
+
+    class Context:
+        def __init__(self, pages):
+            self.pages = pages
+
+        async def new_page(self):
+            page = Page('about:blank')
+            self.pages.append(page)
+            return page
+
+    async def run():
+        sites = {key: PROVIDERS[key] for key in ('perplexity', 'gemini')}
+        session = SharedChromeSession(tmp_path, connection_mode='extension')
+        original = Page('https://www.perplexity.ai/search/existing')
+        session.context = Context([original])
+        await session.restore_tabs(sites)
+        assert session.context.pages[0] is original
+        gemini = session.context.pages[1]
+        assert gemini.url == sites['gemini'].url
+        gemini.url = 'https://accounts.google.com/signin'
+        await session.restore_tabs(sites)
+        assert len(session.context.pages) == 2
+        gemini.closed = True
+        await session.restore_tabs(sites)
+        assert len(session.context.pages) == 3
+        assert session.context.pages[-1].url == sites['gemini'].url
+        adapter = BrowserAdapter('gemini', sites['gemini'], object(), shared_session=session)
+        await adapter.start()
+        stale = adapter.context
+        fresh = Context([Page('about:blank')])
+
+        async def reconnect():
+            if session.context is None:
+                session.context = fresh
+
+        async def disconnect():
+            pass
+
+        session.browser = SimpleNamespace(is_connected=lambda: False, close=disconnect)
+        session.start = reconnect
+        await session.restore_tabs(sites)
+        await adapter.start()
+        assert adapter.context is fresh and stale is not fresh
+        assert [p.url for p in fresh.pages] == [site.url for site in sites.values()]
+
+    asyncio.run(run())
+
+
 def test_missing_extension_tab_does_not_create_another_tab():
     async def run():
         from types import SimpleNamespace

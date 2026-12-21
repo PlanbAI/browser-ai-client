@@ -13,7 +13,7 @@ from pathlib import Path
 import httpx
 import pytest
 import uvicorn
-from playwright.async_api import async_playwright
+from playwright.async_api import async_playwright, expect
 
 from gateway.api import create_app
 from gateway.errors import GatewayError
@@ -116,8 +116,7 @@ def test_manual_console_receives_request():
                             await asyncio.sleep(.01)
                         assert manual._queue.qsize() == 1
                         await page.click('#manualnext')
-                        await page.wait_for_function(
-                            "document.querySelector('#manualprompt').value === 'queued prompt'")
+                        await expect(page.locator('#manualprompt')).to_have_value('queued prompt', timeout=30000)
                         assert await page.input_value('#manualprompt') == 'queued prompt', (
                             await page.text_content('#manualstatus'), page_errors
                         )
