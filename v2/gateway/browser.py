@@ -271,7 +271,7 @@ class SharedChromeSession:
                 # This is a startup-only failure, before any provider prompt is
                 # entered. Log enough to diagnose the workstation environment.
                 log.warning('Chrome persistent-profile startup failed (%s): %s',
-                            type(exc).__name__, str(exc)[:500])
+                            type(exc).__name__, str(exc)[:3000])
                 await self.close()
                 raise
 
