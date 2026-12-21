@@ -55,5 +55,6 @@ PROVIDERS = {
         ('button[aria-label*="Stop" i]', 'button[title*="Stop" i]'),
         ('button[aria-label*="Copy" i]', '[data-testid*="copy" i]'),
         ('button[aria-label*="Submit" i]', 'button[aria-label*="Send" i]', 'button[type="submit"]'),
+        capabilities=frozenset({'images', 'files'}),
     ),
 }

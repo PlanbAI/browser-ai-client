@@ -3,6 +3,7 @@ import pytest
 from fastapi.testclient import TestClient
 from gateway.api import create_app
 from gateway.errors import GatewayError
+from gateway.providers import PROVIDERS
 from gateway.settings import Settings
 from gateway.service import ProviderSlot
 
@@ -85,6 +86,10 @@ def test_required_capability_rejects_unsupported_model(api):
     assert r.status_code == 400
     assert r.json()['error']['code'] == 'unsupported_capability'
     assert f.prompts == []
+
+
+def test_perplexity_advertises_image_upload_support():
+    assert 'images' in PROVIDERS['perplexity'].capabilities
 
 def test_history(api):
     c, f = api
