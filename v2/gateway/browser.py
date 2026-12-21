@@ -173,7 +173,26 @@ class BrowserAdapter:
         attempted = False
         try:
             await self.start()
-            page = await self.context.new_page()
+            provider_host = (urlparse(self.provider.url).hostname or '').lower()
+            pages = [
+                candidate for candidate in getattr(self.context, 'pages', ())
+                if not candidate.is_closed()
+            ]
+            page = next(
+                (candidate for candidate in pages
+                 if (urlparse(candidate.url).hostname or '').lower() == provider_host),
+                None,
+            )
+            if page is None:
+                page = await self.context.new_page()
+            else:
+                # Reuse the provider's existing tab instead of opening another.
+                # If it is actively generating, leave it untouched for the user.
+                if await visible(page, self.provider.stop):
+                    raise GatewayError(
+                        'ui_changed',
+                        'Existing provider tab is busy; inspect it before sending another request',
+                    )
             await page.goto(self.provider.url, wait_until='domcontentloaded', timeout=30000)
             # Never reuse a previous conversation, even if the site redirects.
             deadline = time.monotonic() + 20
