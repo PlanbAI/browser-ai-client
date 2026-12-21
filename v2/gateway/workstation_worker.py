@@ -107,6 +107,10 @@ async def _handle_job(websocket, message, adapters):
 
 
 async def run_worker():
+    # Chrome's extension relay can fail to reach an IPv6-only localhost
+    # listener on Windows. Prefer IPv4 for Playwright's Node driver so the
+    # extension receives a ws://127.0.0.1 endpoint.
+    os.environ.setdefault('NODE_OPTIONS', '--dns-result-order=ipv4first')
     uri, token, providers, ca_file, data_dir, profile_directory, connection_mode = _worker_config()
     tls = ssl.create_default_context(cafile=str(ca_file))
     config = Settings(
