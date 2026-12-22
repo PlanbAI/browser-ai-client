@@ -43,6 +43,39 @@ def test_health(api):
     c, _ = api
     assert c.get('/health').json()['version'] == '2.0.0'
 
+
+@pytest.mark.parametrize('limited,other', [('images', 'files'), ('files', 'images')])
+def test_attachment_limit_is_scoped_and_persists(tmp_path, limited, other):
+    settings = Settings(TOKEN, status_path=tmp_path / 'status.json', perplexity_images_enabled=True)
+    parts = {
+        'images': {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,eA=='}},
+        'files': {'type': 'file', 'file': {'filename': 'doc.txt', 'data': 'eA=='}},
+    }
+
+    def request(kind):
+        return {'model': 'perplexity-web', 'messages': [{'role': 'user', 'content': [parts[kind]]}]}
+
+    f = Fake()
+    text = dict(REQ, model='perplexity-web')
+    with TestClient(create_app(settings, {'perplexity': f})) as c:
+        assert c.post('/v1/chat/completions', headers=HEADERS, json=text).is_success
+        f.fail = GatewayError('attachment_rate_limited', 'quota', submission='not_submitted')
+        assert c.post('/v1/chat/completions', headers=HEADERS, json=request(limited)).status_code == 429
+        state = c.get('/providers', headers=HEADERS).json()['perplexity-web']
+        assert state['working'] and set(state['attachment_limits_until']) == {limited}
+
+    fresh = Fake()
+    with TestClient(create_app(settings, {'perplexity': fresh, 'gemini': Fake()})) as c:
+        assert c.post('/v1/chat/completions', headers=HEADERS, json=text).is_success
+        assert c.post('/v1/chat/completions', headers=HEADERS, json=request(other)).is_success
+        assert c.post('/v1/chat/completions', headers=HEADERS, json=request(limited)).status_code == 429
+        auto = dict(request(limited), model='auto', routing={
+            'strategy': 'priority', 'order': ['perplexity-web', 'gemini-web']})
+        assert c.post('/v1/chat/completions', headers=HEADERS, json=auto).json()['model'] == 'gemini-web'
+        assert len(fresh.prompts) == 2
+        assert c.post('/providers/perplexity-web/reset', headers=HEADERS).json()['attachment_limits_until'] == {}
+        assert c.post('/v1/chat/completions', headers=HEADERS, json=request(limited)).is_success
+
 def test_auth(api):
     c, f = api
     assert c.get('/v1/models').status_code == 401
@@ -88,8 +121,39 @@ def test_required_capability_rejects_unsupported_model(api):
     assert f.prompts == []
 
 
-def test_perplexity_advertises_image_upload_support():
-    assert 'images' in PROVIDERS['perplexity'].capabilities
+@pytest.mark.parametrize('part', [
+    {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,eA=='}},
+    {'type': 'file', 'file': {'filename': 'photo.PNG', 'data': 'eA=='}},
+    {'type': 'file', 'file': {'filename': 'photo', 'mime_type': 'image/jpeg', 'data': 'eA=='}},
+])
+def test_perplexity_image_policy_before_dispatch(part):
+    cfg = Settings(TOKEN, windows_worker_providers=('perplexity',), windows_worker_token='w' * 32)
+    perplexity, gemini = Fake(), Fake()
+    with TestClient(create_app(cfg, {'perplexity': perplexity, 'gemini': gemini})) as c:
+        catalog = {m['id']: m['capabilities'] for m in c.get('/v1/models', headers=HEADERS).json()['data']}
+        messages = [{'role': 'user', 'content': [part]}]
+        for alias in ('perplexity-web', 'perplexity-windows-web'):
+            assert catalog[alias] == ['files']
+            r = c.post('/v1/chat/completions', headers=HEADERS, json={'model': alias, 'messages': messages})
+            assert r.status_code == 400
+            assert r.json()['error']['code'] == 'unsupported_capability'
+            assert r.json()['error']['submission'] == 'not_submitted'
+        r = c.post('/v1/chat/completions', headers=HEADERS, json={
+            'model': 'auto', 'messages': messages,
+            'routing': {'strategy': 'priority', 'order': ['perplexity-web', 'gemini-web']}})
+        assert r.json()['model'] == 'gemini-web'
+        assert not perplexity.prompts and gemini.attachments[0][0][0] == 'images'
+        assert c.post('/v1/chat/completions', headers=HEADERS,
+                      json=dict(REQ, model='perplexity-web')).is_success
+
+
+def test_perplexity_image_opt_in(monkeypatch):
+    monkeypatch.setenv('GATEWAY_TOKEN', TOKEN)
+    monkeypatch.setenv('ENABLED_WEB_PROVIDERS', 'perplexity')
+    monkeypatch.setenv('ENABLE_HEALTH_PROBES', '0')
+    monkeypatch.setenv('PERPLEXITY_IMAGES_ENABLED', '1')
+    with TestClient(create_app(Settings.load())) as c:
+        assert 'images' in c.get('/providers', headers=HEADERS).json()['perplexity-web']['capabilities']
 
 def test_history(api):
     c, f = api

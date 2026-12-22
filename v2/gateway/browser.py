@@ -76,9 +76,18 @@ async def check_perplexity_limit(page):
         r'обновите для получения дополнительного анализа документов|'
         r'upgrade (?:to \w+ )?for more (?:document analysis|file uploads)', re.I)
     dialogs = page.locator('dialog:visible, [role="dialog"]:visible, [role="alertdialog"]:visible')
-    if await dialogs.filter(has_text=heading).count() or await page.get_by_role(
-            'dialog', name=heading).count():
-        raise GatewayError('rate_limited', 'Perplexity document analysis limit reached', 429,
+    limit = dialogs.filter(has_text=heading).or_(page.get_by_role('dialog', name=heading))
+    count = await limit.count()
+    if count:
+        # A modal left over from an upload also covers the text composer.
+        if count == 1:
+            close = limit.get_by_role('button', name=re.compile(r'^(?:Close|Закрыть)$', re.I))
+            if await close.count() == 1:
+                try:
+                    await close.click(timeout=1500)
+                except PlaywrightError:
+                    pass
+        raise GatewayError('attachment_rate_limited', 'Perplexity document analysis limit reached', 429,
                            submission='not_submitted')
 
 

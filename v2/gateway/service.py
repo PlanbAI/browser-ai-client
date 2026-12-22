@@ -3,6 +3,8 @@ import time
 from .adapter import Adapter
 from .errors import GatewayError
 
+ATTACHMENT_COOLDOWN_SECONDS = 15 * 60
+
 PAUSED = {'AUTH_REQUIRED', 'CHALLENGE_REQUIRED', 'RATE_LIMITED', 'UI_CHANGED',
           'SUBMISSION_UNKNOWN', 'RESPONSE_TIMEOUT', 'UNEXPECTED_NAVIGATION', 'BROWSER_UNAVAILABLE'}
 
@@ -18,6 +20,11 @@ class ProviderSlot:
         self.last_success = None
         self.last_check = None
         self.last_probe = None
+        self.attachment_limits = {}
+
+    def limited_capabilities(self):
+        now = time.time()
+        return {kind: until for kind, until in self.attachment_limits.items() if until > now}
 
     def working(self):
         remote_connected = getattr(self.adapter, 'connected', True)
@@ -48,12 +55,14 @@ class ProviderSlot:
                   'last_error': self.last_error, 'completed': self.completed,
                   'last_success': self.last_success, 'last_check': self.last_check,
                   'last_probe': self.last_probe,
+                  'attachment_limits_until': self.limited_capabilities(),
                   'freshness_seconds': self.settings.health_ttl}
         if hasattr(self.adapter, 'connected'):
             result['worker_connected'] = self.adapter.connected
         return result
 
-    async def ask(self, prompt, *, deadline=None, total_deadline=None, require_working=False, attachments=()):
+    async def ask(self, prompt, *, deadline=None, total_deadline=None, require_working=False, attachments=(),
+                  required_capabilities=()):
         if self.pending >= self.settings.max_pending + 1:
             raise GatewayError('queue_full', 'Provider queue full', 429, submission='not_submitted')
         self.pending += 1
@@ -71,6 +80,10 @@ class ProviderSlot:
                 raise GatewayError('queue_timeout', 'Request expired before submission', submission='not_submitted') from None
             if self.state in PAUSED:
                 raise GatewayError('provider_paused', 'Provider paused; inspect and restart gateway', submission='not_submitted')
+            kinds = {kind for kind, _ in attachments}
+            if (kinds | set(required_capabilities)) & self.limited_capabilities().keys():
+                raise GatewayError('attachment_rate_limited', 'Attachment capability temporarily limited',
+                                   429, submission='not_submitted')
             if require_working and not self.working():
                 raise GatewayError('provider_unverified', 'Provider is not currently verified', submission='not_submitted')
             budget = max(
@@ -85,6 +98,14 @@ class ProviderSlot:
                 pending = self.adapter.ask(prompt, attachments=attachments) if attachments else self.adapter.ask(prompt)
                 answer = await asyncio.wait_for(pending, budget)
             except GatewayError as exc:
+                if exc.code == 'attachment_rate_limited' and exc.submission == 'not_submitted' and kinds:
+                    # Preserve text readiness. A mixed batch does not identify
+                    # which individual capability hit the quota.
+                    if len(kinds) == 1:
+                        self.attachment_limits[kinds.pop()] = time.time() + ATTACHMENT_COOLDOWN_SECONDS
+                        self.persist()
+                    exc.status = 429
+                    raise
                 self.state, self.last_error = exc.code.upper(), exc.code
                 self.last_check = time.time()
                 self.persist()

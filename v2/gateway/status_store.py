@@ -37,6 +37,11 @@ class StatusStore:
                 slot.last_check = saved.get('last_check') if isinstance(saved.get('last_check'), (int, float)) else None
                 slot.last_probe = saved.get('last_probe') if isinstance(saved.get('last_probe'), (int, float)) else None
                 slot.last_error = saved.get('last_error') if isinstance(saved.get('last_error'), str) else None
+                limits = saved.get('attachment_limits', {})
+                if isinstance(limits, dict):
+                    slot.attachment_limits = {k: v for k, v in limits.items()
+                                              if k in ('images', 'files') and type(v) in (float, int)
+                                              and 0 < v < float('inf')}
         except FileNotFoundError:
             pass
         except (OSError, ValueError, TypeError):
@@ -49,7 +54,7 @@ class StatusStore:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             data = {name: {key: getattr(slot, key) for key in
-                           ('state', 'last_success', 'last_check', 'last_error', 'last_probe')}
+                           ('state', 'last_success', 'last_check', 'last_error', 'last_probe', 'attachment_limits')}
                     for name, slot in self.slots.items()}
             fd, tmp = tempfile.mkstemp(prefix='.provider-status-', dir=self.path.parent)
             if hasattr(os, 'fchmod'):

@@ -2,7 +2,9 @@
 
 Шлюз принимает запросы через OpenAI-совместимый HTTP API и направляет их в DeepSeek, Gemini, ChatGPT или Perplexity. Браузер может работать на сервере или на подключённой рабочей станции Windows. Шлюз находится в `v2/` и не меняет Python API библиотеки 0.11.0.
 
-**Состояние на 21 декабря 2026 года:** 126 локальных тестов пройдены. Серверное развёртывание приостановлено из-за повторных ошибок ввода-вывода на хосте. После восстановления хранилища нужно проверить запуск шлюза и вход в ChatGPT. Подробности и план работ — в [STATUS.md](STATUS.md).
+**Подключение других приложений:** [OPENCODE_API.md](../OPENCODE_API.md) — адреса, авторизация, примеры запросов с текстом и PNG, выбор модели и обработка ошибок.
+
+**Состояние на 22 декабря 2026 года:** 131 локальный тест пройден. На сервере последним проверен коммит `7847296`. Новые правила для Perplexity требуют обновления шлюза и Windows worker. Подробности и план работ — в [STATUS.md](STATUS.md).
 
 Для действующей подписки ChatGPT выбран браузерный маршрут `chatgpt-web` на сервере. Его проверили на тестовой HTML-странице; вход в аккаунт и получение ответа на сервере ещё не подтверждены. Отдельно оплачиваемый `openai-api` выключен.
 
@@ -201,7 +203,17 @@ Copy the **public** `/data/tls/gateway-cert.pem` and a separately generated 32+ 
 
 To start the tunnel and worker automatically at Windows user logon, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\register-windows-worker-tasks.ps1`. It creates two current-user, non-elevated scheduled tasks and restarts failed tasks. The worker uses only its dedicated Chrome user-data directory; regular Chrome can stay open. The tasks use the current user's SSH configuration and do not store the worker token in Task Scheduler. If either named task already exists, review it first; use `-Force` only to replace these exact task names. The tasks start on the next logon; if already connected now, they can be started immediately with `Start-ScheduledTask -TaskName 'Browser AI Worker Tunnel'` and `Start-ScheduledTask -TaskName 'Browser AI Windows Worker'`.
 
-The worker token is separate from `GATEWAY_TOKEN`. Never put either token in a URL, source file, log, or chat. In extension mode the worker reuses an existing shared provider tab. If that tab is missing, it reports `ui_changed` before submission. Move the provider tab into the active worker group. The worker leaves tabs open for manual recovery. Perplexity's document-analysis upgrade dialog is reported as `rate_limited`; with manual fallback enabled, the final API error can be `manual_timeout`, so check the worker log for the original provider error.
+The worker token is separate from `GATEWAY_TOKEN`. Never put either token in a URL, source file, log, or chat. In extension mode the worker reuses an existing shared provider tab. If that tab is missing, it reports `ui_changed` before submission. Move the provider tab into the active worker group. The worker leaves tabs open for manual recovery. With manual fallback enabled, the final API error can be `manual_timeout`; check the routing attempts for the original provider error.
+
+### Ограничения Perplexity
+
+На шлюзе `PERPLEXITY_IMAGES_ENABLED=0` по умолчанию. Оба маршрута (`perplexity-web` и `perplexity-windows-web`) принимают текст, а поддержку документов `files` следует проверить на конкретном аккаунте. Изображения исключены из автоматического выбора Perplexity. Для них используйте Gemini или ChatGPT. Прямой запрос с картинкой к Perplexity вернёт HTTP 400 `unsupported_capability` до обращения к браузеру. Сброс статуса провайдера не меняет эту настройку.
+
+Если оба аккаунта получат доступ к изображениям, установите `PERPLEXITY_IMAGES_ENABLED=1` в серверном `.env`, пересоздайте контейнер шлюза и проверьте `capabilities` в `GET /v1/models`. Настройка общая для двух маршрутов.
+
+Если при загрузке Perplexity показывает окно лимита анализа документов до отправки, шлюз возвращает код попытки `attachment_rate_limited`. Для запроса только с картинками (`images`) или только с документами (`files`) шлюз на 15 минут исключает этот тип из автоматического выбора. Текст и второй тип остаются доступными. Для смешанных вложений шлюз не делает предположений о типе лимита. Общие ограничения аккаунта действуют на весь маршрут.
+
+`GET /providers` показывает время окончания паузы в `attachment_limits_until` (Unix-время). `GET /v1/models/available` исключает временно недоступные возможности. Пауза сохраняется при перезапуске; сброс провайдера снимает её. Истечение паузы разрешает новый запрос, но не повторяет предыдущий.
 
 ### Automatic recovery at Windows logon
 

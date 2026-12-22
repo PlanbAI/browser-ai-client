@@ -248,13 +248,14 @@ def test_perplexity_document_limit_after_selection_is_not_an_upload_timeout():
         with pytest.raises(GatewayError) as err:
             await upload_attachments(page, PROVIDERS['perplexity'], [
                 ('images', {'filename': 'image.png', 'mime_type': 'image/png', 'buffer': b'png'})])
-        assert err.value.code == 'rate_limited'
+        assert err.value.code == 'attachment_rate_limited'
         assert err.value.submission == 'not_submitted'
-        assert await page.locator('dialog').is_visible()
+        assert not await page.locator('dialog').is_visible()
 
     asyncio.run(with_page(run, '''<p>Upgrade for more document analysis</p>
         <input type="file" accept=".png" onchange="this.value='';document.querySelector('dialog').showModal()">
-        <dialog>Обновите для получения дополнительного анализа документов</dialog>'''))
+        <dialog>Обновите для получения дополнительного анализа документов
+          <button onclick="this.closest('dialog').close()">Закрыть</button></dialog>'''))
 
 
 def test_restore_shared_tabs_reuses_group_and_recovers_closed_tabs_and_disconnect(tmp_path):

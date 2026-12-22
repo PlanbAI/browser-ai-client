@@ -74,8 +74,10 @@ class Router:
     async def ask(self, model, route, prompt, request_id, attachments=()):
         meta = {'strategy': route.strategy if route is not None else ('fixed' if model != 'auto' else self.settings.default_strategy),
                 'request_id': request_id, 'attempts': [], 'selected': None}
+        required = set(getattr(route, 'require_capabilities', None) or ())
+        required.update(kind for kind, _ in attachments)
         try:
-            route, order = self.plan(model, route, list(getattr(route, 'require_capabilities', None) or ()))
+            route, order = self.plan(model, route, required)
         except GatewayError as exc:
             exc.routing = meta
             raise
@@ -100,7 +102,8 @@ class Router:
                 if route.strategy == 'fixed':
                     eligible = remaining
                 else:
-                    eligible = [k for k in remaining if self.slots[k].eligible()]
+                    eligible = [k for k in remaining if self.slots[k].eligible()
+                                and not required.intersection(self.slots[k].limited_capabilities())]
                     for key in list(remaining):
                         if key not in eligible:
                             meta['attempts'].append({'model': key, 'code': 'provider_unavailable', 'submission': 'not_submitted'})
@@ -134,7 +137,8 @@ class Router:
                 meta['selected'] = key
                 remaining.remove(key)
                 try:
-                    answer = await self.slots[key].ask(prompt, deadline=deadline, total_deadline=total_deadline, attachments=attachments)
+                    answer = await self.slots[key].ask(prompt, deadline=deadline, total_deadline=total_deadline,
+                                                       attachments=attachments, required_capabilities=required)
                 except GatewayError as exc:
                     meta['attempts'].append({'model': key, 'code': exc.code, 'submission': exc.submission})
                     manual_fallback = (

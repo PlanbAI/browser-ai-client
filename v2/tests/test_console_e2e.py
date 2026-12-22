@@ -162,9 +162,7 @@ def test_manual_console_downloads_queued_attachment():
                             await asyncio.sleep(.01)
                         assert manual._queue.qsize() == 1
                         await page.click('#manualnext')
-                        await page.wait_for_function(
-                            "document.querySelector('#manualattachments button')")
-                        assert await page.locator('#manualattachments button').count() == 1
+                        await expect(page.locator('#manualattachments button')).to_have_count(1, timeout=30000)
                         async with page.expect_download() as download_info:
                             await page.click('#manualattachments button')
                         download = await download_info.value

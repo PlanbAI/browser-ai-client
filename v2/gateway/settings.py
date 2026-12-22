@@ -37,6 +37,7 @@ class Settings:
     openai_max_output_tokens: int = 1024
     openai_timeout: float = 120
     openai_usage_path: Path = Path('/data/openai-usage.json')
+    perplexity_images_enabled: bool = False
 
     @classmethod
     def load(cls):
@@ -45,6 +46,7 @@ class Settings:
             raise RuntimeError('GATEWAY_TOKEN must be at least 32 characters')
         providers = tuple(dict.fromkeys(x.strip() for x in os.getenv('ENABLED_WEB_PROVIDERS', '').split(',') if x.strip()))
         config = cls(token=token, providers=providers,
+                     perplexity_images_enabled=os.getenv('PERPLEXITY_IMAGES_ENABLED', '0') == '1',
                      profile_root=Path(os.getenv('PROFILE_ROOT', '/data/profiles')),
                       response_timeout=float(os.getenv('RESPONSE_TIMEOUT', '600')),
                      queue_timeout=float(os.getenv('QUEUE_TIMEOUT', '60')),

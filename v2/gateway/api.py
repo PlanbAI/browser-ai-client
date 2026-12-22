@@ -91,9 +91,17 @@ def prompt_for(messages):
                 item = part.get('file', {})
                 if not isinstance(item, dict) or not isinstance(item.get('data'), str):
                     raise GatewayError('invalid_attachment', 'File requires base64 data', 400, submission='not_submitted')
-                attachments.append(('files', {'filename': item.get('filename', 'attachment.bin'),
-                                              'mime_type': item.get('mime_type', 'application/octet-stream'),
-                                              'data': item['data']}))
+                filename = item.get('filename', 'attachment.bin')
+                mime = item.get('mime_type', 'application/octet-stream')
+                if not isinstance(filename, str) or not isinstance(mime, str):
+                    raise GatewayError('invalid_attachment', 'Invalid file metadata', 400, submission='not_submitted')
+                # Clients sometimes send images as generic files. Apply the same
+                # routing policy to both representations before choosing a worker.
+                image = mime.strip().lower().startswith('image/') or filename.lower().endswith(
+                    ('.png', '.jpg', '.jpeg', '.jpe', '.jp2', '.gif', '.bmp', '.webp', '.svg',
+                     '.tif', '.tiff', '.ico', '.avif', '.heic', '.heif'))
+                attachments.append(('images' if image else 'files', {
+                    'filename': filename, 'mime_type': mime, 'data': item['data']}))
             else:
                 raise GatewayError('invalid_attachment', 'Unsupported content part', 400, submission='not_submitted')
         normalized.append({'role': message.role, 'content': '\n'.join(texts)})
@@ -131,6 +139,10 @@ def create_app(settings=None, adapters=None):
     for name in cfg.windows_worker_providers:
         adapters[name + '-windows'] = WindowsWorkerAdapter(
             name, worker_hub, PROVIDERS[name].capabilities, cfg.windows_worker_timeout)
+    if not cfg.perplexity_images_enabled:
+        for name in ('perplexity', 'perplexity-windows'):
+            if name in adapters:
+                adapters[name].capabilities = frozenset(getattr(adapters[name], 'capabilities', ())) - {'images'}
     if cfg.openai_api_enabled:
         adapters['openai-api'] = OpenAIAPIAdapter(cfg)
     if cfg.enable_manual_fallback and adapters is not None:
@@ -251,7 +263,7 @@ def create_app(settings=None, adapters=None):
     async def available(mode: Literal['working', 'free', 'routable'] = 'working'):
         return {'object': 'list', 'data': [
             {'id': key, 'object': 'model', 'created': 0, 'owned_by': 'browser-gateway',
-             'capabilities': sorted(getattr(slot.adapter, 'capabilities', ()))}
+             'capabilities': sorted(set(getattr(slot.adapter, 'capabilities', ())) - slot.limited_capabilities().keys())}
             for key, slot in slots.items() if (slot.working() if mode == 'working' else slot.free() if mode == 'free' else slot.eligible())]}
 
     @app.get('/providers', dependencies=[Depends(auth)])
@@ -323,6 +335,7 @@ def create_app(settings=None, adapters=None):
         if slot.lock.locked() or slot.pending:
             raise GatewayError('provider_busy', 'Provider is busy', 409, submission='not_submitted')
         slot.state, slot.last_error, slot.last_success, slot.last_check = 'UNVERIFIED', None, None, None
+        slot.attachment_limits.clear()
         slot.persist()
         slot.notify()
         return slot.status()
